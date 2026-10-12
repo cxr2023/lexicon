@@ -2,8 +2,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { validateBackup } from '../../src/lib/backup';
-import { createEntry, schedule } from '../../src/lib/domain';
-import type { ReviewInput, Snapshot, StudyBatch, WordForms } from '../../src/types';
+import { createEntry, emptySnapshot, initialState, nextEligibleReviewAt, schedule } from '../../src/lib/domain';
+import type { ReviewInput, Snapshot, StudyBatch, StudyCard, WordForms } from '../../src/types';
 
 let db: PGlite;
 const uid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -16,10 +16,12 @@ async function rpc<T>(name: string, args: unknown[] = []): Promise<T> {
 }
 const load = async () => validateBackup({ version: 1, exported_at: new Date().toISOString(), data: await rpc<Snapshot>('load_snapshot') }).data;
 const makeEntry = (i: number) => createEntry({ term: `word ${i}`, ipa_us: '/wɝd/', definition_en: `An item ${i}.`, created_at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString() });
-async function inputFor(entryId: string) {
+async function inputFor(entryId: string, at?: Date, kind: StudyCard['kind'] = 'recognition') {
   const snapshot = await load();
-  const card = snapshot.cards.find(card => card.entry_id === entryId && card.kind === 'recognition')!;
-  const now = new Date();
+  const card = snapshot.cards.find(card => card.entry_id === entryId && card.kind === kind)!;
+  // Ordinary contract tests advance previously learned cards to a valid next day.
+  // Scheduling-boundary tests pass their exact timestamp explicitly.
+  const now = at || new Date(card.state.last_review ? Math.max(Date.now(), nextEligibleReviewAt(card.state.last_review, snapshot.settings.timezone)) : Date.now());
   const input: ReviewInput = { operation_id: crypto.randomUUID(), card_id: card.id, expected_revision: card.revision,
     rating: 3, reviewed_at: now.toISOString(), next_state: schedule(card, 3, snapshot.settings, now) };
   return input;
@@ -149,6 +151,97 @@ describe('Supabase SQL RPC contracts on PostgreSQL', () => {
     const second = await inputFor(data.entries[1].id);
     await rpc('submit_review', [second]);
     await expect(rpc('undo_review', [first.operation_id])).rejects.toMatchObject({ code: 'PT409', message: expect.stringContaining('无法撤销') });
+  });
+
+  it('rejects old minute clients and same-entry repeats until 24 hours and a later account day', async () => {
+    const item = { ...makeEntry(45), meaning_zh: '词' };
+    await rpc('save_entries', [[item]]);
+    const at = new Date('2026-11-01T04:30:00.000Z');
+    const first = await inputFor(item.id, at);
+    for (const offset of [60000, 86400000]) {
+      const tooEarly = { ...first, next_state: { ...first.next_state, due: new Date(+at + offset).toISOString() } };
+      await expect(rpc('submit_review', [tooEarly])).rejects.toMatchObject({ code: 'P0001', message: '复习调度间隔无效，请刷新页面后重试。' });
+    }
+    await rpc('submit_review', [first]);
+    await rpc('submit_review', [first]);
+    const reviewed = await load();
+    expect(reviewed.reviews.filter(event => event.entry_id === item.id)).toHaveLength(1);
+    expect(reviewed.cards.find(card => card.entry_id === item.id && card.kind === 'production')?.bury_until).toBe('2026-11-02T05:00:00.000Z');
+    for (const kind of ['recognition', 'production'] as const) {
+      const sameDay = await inputFor(item.id, new Date(+at + 86400000), kind);
+      await expect(rpc('submit_review', [sameDay])).rejects.toThrow('复习调度间隔无效');
+    }
+    expect(await load()).toEqual(reviewed);
+    const next = await inputFor(item.id, new Date('2026-11-02T05:00:00.000Z'));
+    await rpc('submit_review', [next]);
+    await rpc('undo_review', [next.operation_id]);
+    expect((await load()).cards.find(card => card.id === first.card_id)?.state).toEqual(first.next_state);
+  });
+
+  it('migrates only live short due dates, preserving memory, exact old retries and a safe latest undo', async () => {
+    const at = new Date('2026-01-01T12:00:00.000Z');
+    const snapshot = emptySnapshot(); snapshot.settings.timezone = 'America/New_York';
+    const entry = { ...makeEntry(46), revision: 1 };
+    const before: StudyCard = { id: crypto.randomUUID(), entry_id: entry.id, kind: 'recognition', revision: 1, bury_until: null, state: initialState(at) };
+    const nextState = { ...schedule(before, 3, snapshot.settings, at), state: 1, scheduled_days: 0, learning_steps: 1,
+      due: new Date(+at + 600000).toISOString() };
+    const after = { ...before, state: nextState, revision: 2 };
+    const input: ReviewInput = { operation_id: crypto.randomUUID(), card_id: before.id, expected_revision: 1, rating: 3,
+      reviewed_at: at.toISOString(), next_state: nextState };
+    snapshot.entries.push(entry); snapshot.cards.push(after);
+    snapshot.reviews.push({ id: input.operation_id, card_id: after.id, entry_id: entry.id, rating: 3,
+      reviewed_at: input.reviewed_at, before, after: structuredClone(after), undone: false });
+    snapshot.batches.push({ id: crypto.randomUUID(), entry_ids: [entry.id], completed_ids: [entry.id],
+      created_at: at.toISOString(), completed_at: at.toISOString() });
+    const untouchedEntry = { ...makeEntry(47), revision: 1 };
+    const untouched = { ...after, id: crypto.randomUUID(), entry_id: untouchedEntry.id,
+      state: { ...nextState, due: '2026-01-20T12:00:00.000Z' } };
+    snapshot.entries.push(untouchedEntry); snapshot.cards.push(untouched);
+    await db.exec('begin; reset role;');
+    try {
+      await sql('update public.lexicon_workspaces set data = $1::jsonb where user_id = $2::uuid', [JSON.stringify(snapshot), otherUid]);
+      const upgrade = await readFile(new URL('../migrations/202610120001_daily_review.sql', import.meta.url), 'utf8');
+      await db.exec(upgrade);
+      await db.exec(upgrade);
+      await sql("select set_config('request.jwt.claim.sub', $1, false)", [otherUid]);
+      await db.exec('set role authenticated');
+      const migrated = await load();
+      expect(migrated.cards[0]).toEqual({ ...after, state: { ...nextState, due: '2026-01-02T12:00:00.000Z' }, revision: 3 });
+      expect(migrated.cards[1]).toEqual(untouched);
+      expect(Date.parse(migrated.cards[0].state.due)).toBeLessThan(Date.now());
+      expect(migrated.reviews).toEqual(snapshot.reviews);
+      expect(migrated.entries).toEqual(snapshot.entries);
+      expect(migrated.batches).toEqual(snapshot.batches);
+      await rpc('submit_review', [input]);
+      expect(await load()).toEqual(migrated);
+      const stale = { ...await inputFor(entry.id, new Date('2026-01-03T12:00:00.000Z')), expected_revision: after.revision };
+      await expect(rpc('submit_review', [stale])).rejects.toMatchObject({ code: 'PT409' });
+      // A rejected statement aborts an explicit PostgreSQL transaction; continue the
+      // undo/restore assertions in a clean transaction below.
+    } finally { await db.exec('rollback'); }
+    await db.exec('begin; reset role;');
+    try {
+      await sql('update public.lexicon_workspaces set data = public.lexicon_normalize_daily_cards($1::jsonb) where user_id = $2::uuid', [JSON.stringify(snapshot), otherUid]);
+      await sql("select set_config('request.jwt.claim.sub', $1, false)", [otherUid]);
+      await db.exec('set role authenticated');
+      await rpc('undo_review', [input.operation_id]);
+      let current = await load();
+      expect(current.cards[0].state).toEqual(before.state);
+      expect(current.batches[0].completed_ids).toEqual([]);
+      expect(current.reviews[0].undone).toBe(true);
+      // Construct the exact version-collision boundary: live due already normalized,
+      // legacy after unchanged. A restore must still make historical undo ineligible.
+      const normalizedBackup = structuredClone(snapshot);
+      normalizedBackup.cards[0].state.due = '2026-01-02T12:00:00.000Z';
+      await db.exec('reset role');
+      await sql('update public.lexicon_workspaces set data = $1::jsonb where user_id = $2::uuid', [JSON.stringify(emptySnapshot()), otherUid]);
+      await db.exec('set role authenticated');
+      await rpc('restore_backup', [{ version: 1, exported_at: new Date().toISOString(), data: normalizedBackup }]);
+      current = await load();
+      expect(current.reviews).toEqual(snapshot.reviews);
+      expect(current.cards[0].state.due).toBe('2026-01-02T12:00:00.000Z');
+      await expect(rpc('undo_review', [input.operation_id])).rejects.toMatchObject({ code: 'PT409' });
+    } finally { await db.exec('rollback'); }
   });
 
   it('preserves word forms omitted by old clients, allows explicit clearing, and leaves study progress intact', async () => {

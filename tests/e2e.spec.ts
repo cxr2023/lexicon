@@ -399,3 +399,113 @@ test('word forms remain behind recall, save without changing progress, and fit m
   await expect(details.getByText('表示独一无二时，通常不分等级。', { exact: true })).toBeVisible();
   await expect.poll(() => details.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test('manual browsing includes future-due learning, stays read-only and follows live changes', async ({ page }) => {
+  const yesterday = new Date('2026-10-11T16:00:00Z');
+  const today = new Date('2026-10-12T16:00:00Z');
+  await page.clock.setFixedTime(yesterday);
+  await openDemo(page);
+  await page.getByRole('button', { name: '打开翻阅', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今天还没有学过的内容', exact: true })).toBeVisible();
+  await page.locator('.manual-review-empty').getByRole('button', { name: /返回今日学习/ }).click();
+  await page.getByRole('button', { name: '开始学习新词', exact: true }).click();
+  await rateEasy(page, 1);
+  await page.clock.setFixedTime(today);
+  await navigate(page, '今日学习');
+  await page.getByRole('button', { name: '打开翻阅', exact: true }).click();
+  await expect(page.getByRole('button', { name: '翻阅全部已学 · 1 个', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '翻阅全部已学 · 1 个', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'serendipity', exact: true })).toBeVisible();
+  await navigate(page, '今日学习');
+  await page.getByRole('button', { name: '继续本批学习', exact: true }).click();
+  await rateEasy(page, 2);
+  await rateEasy(page, 3);
+
+  await navigate(page, '我的词库');
+  await page.getByRole('button', { name: '查看 resilient', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '编辑词条', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: '编辑词条' });
+  await edit.getByRole('button', { name: '添加比较等级', exact: true }).click();
+  for (const [name, value] of [['原级', 'resilient'], ['比较级', 'more resilient'], ['最高级', 'most resilient']]) {
+    await edit.getByRole('textbox', { name, exact: true }).fill(value);
+  }
+  await edit.getByRole('button', { name: '保存词条', exact: true }).click();
+  await expect(edit).toHaveCount(0);
+  const before = await state(page);
+  const todayIds = before.entries.filter(entry => ['take your time', 'resilient'].includes(entry.term)).map(entry => entry.id);
+  const resilient = before.entries.find(entry => entry.term === 'resilient')!;
+  expect(before.cards.filter(card => todayIds.includes(card.entry_id)).every(card => Date.parse(card.state.due) >= today.getTime() + 86_400_000)).toBe(true);
+  await navigate(page, '今日学习');
+  await expect(page.getByRole('heading', { name: '到期复习', exact: true })).toBeVisible();
+  await expect(page.locator('.home-browse-count strong')).toHaveText('2个词条');
+  await page.getByRole('button', { name: '打开翻阅', exact: true }).click();
+  const jump = page.getByRole('combobox', { name: '跳转词条', exact: true });
+  await expect(jump.locator('option')).toHaveCount(2);
+  expect(await jump.locator('option').allTextContents()).not.toEqual(expect.arrayContaining([expect.stringContaining('serendipity')]));
+  await jump.selectOption(resilient.id);
+  await expect(page.locator('.manual-review-card .big-ipa')).toContainText(resilient.ipa_us);
+  await expect(page.getByText(resilient.definition_en, { exact: true })).toHaveCount(0);
+  await expect(page.locator('.word-forms')).toHaveCount(0);
+  await page.getByRole('button', { name: /显示答案/ }).click();
+  await expect(page.getByText(resilient.definition_en, { exact: true })).toBeVisible();
+  await expect(page.getByText('more resilient', { exact: true })).toBeVisible();
+  await expect(page.locator('.rating-grid')).toHaveCount(0);
+  await page.getByRole('button', { name: /收起答案/ }).click();
+  await expect(page.locator('.word-forms')).toHaveCount(0);
+
+  const optionIds = await jump.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value));
+  await jump.selectOption(optionIds[0]);
+  await page.locator('.manual-review-card').press('ArrowRight');
+  await expect(jump).toHaveValue(optionIds[1]);
+  await page.locator('.manual-review-card').press('Space');
+  await expect(page.getByText('MEANING IN ENGLISH', { exact: true })).toBeVisible();
+  await page.locator('.manual-review-card').press('ArrowLeft');
+  await expect(jump).toHaveValue(optionIds[0]);
+  await expect(page.getByText('MEANING IN ENGLISH', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: /全部已学/ }).click();
+  await expect(jump.locator('option')).toHaveCount(3);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '自主翻阅', exact: true })).toBeVisible();
+  await expect(jump.locator('option')).toHaveCount(2);
+  expect(await state(page)).toEqual(before);
+  await jump.selectOption(resilient.id);
+  await page.getByRole('button', { name: /显示答案/ }).click();
+  await screenshot(page, 'manual-review-desktop.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await screenshot(page, 'manual-review-mobile.png');
+
+  // A second demo tab writes through the real UI; browsing only receives updates.
+  const other = await page.context().newPage();
+  const otherErrors: string[] = [];
+  other.on('pageerror', error => otherErrors.push(error.message));
+  other.on('console', message => { if (message.type() === 'error') otherErrors.push(message.text()); });
+  try {
+    await other.clock.setFixedTime(new Date(today.getTime() + 60_000));
+    await other.goto('/#/today');
+    await other.getByRole('button', { name: '继续本批学习', exact: true }).click();
+    await rateEasy(other, 4);
+    await expect(jump.locator('option')).toHaveCount(3);
+    await expect(jump).toHaveValue(resilient.id);
+    await navigate(other, '我的词库');
+    await other.getByRole('button', { name: '查看 resilient', exact: true }).click();
+    await other.getByRole('dialog').getByRole('button', { name: '暂停学习', exact: true }).click();
+    await expect(page.getByText('已暂停 · 可翻阅', { exact: true })).toBeVisible();
+    await expect(jump).toHaveValue(resilient.id);
+    const paused = await state(page);
+    await page.getByRole('button', { name: /显示答案/ }).click();
+    await expect(page.getByText('more resilient', { exact: true })).toBeVisible();
+    expect(await state(page)).toEqual(paused);
+    await other.getByRole('dialog').getByRole('button', { name: '关闭弹窗', exact: true }).click();
+    await deleteFromLibrary(other, 'resilient');
+    await expect(jump.locator('option')).toHaveCount(2);
+    await expect(page.getByRole('heading', { name: 'resilient', exact: true })).toHaveCount(0);
+    await expect(page.getByText('more resilient', { exact: true })).toHaveCount(0);
+    const afterDeletion = await state(page);
+    await page.getByRole('button', { name: /全部已学/ }).click();
+    await expect(jump.locator('option')).toHaveCount(3);
+    await page.locator('.manual-review-card').press('Space');
+    expect(await state(page)).toEqual(afterDeletion);
+    expect(otherErrors).toEqual([]);
+  } finally { await other.close(); }
+});

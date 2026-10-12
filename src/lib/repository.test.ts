@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDemoRepository } from './repository';
-import { createEntry, defaultSettings, schedule } from './domain';
+import { createEntry, defaultSettings, emptySnapshot, initialState, nextEligibleReviewAt, schedule } from './domain';
 import { exportBackup } from './backup';
-import type { Repository, ReviewInput } from '../types';
+import type { Repository, ReviewInput, Snapshot, StudyCard } from '../types';
 
 const values = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -12,10 +12,9 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 } });
 const entry = (index: number) => createEntry({ term: `word ${index}`, ipa_us: '/wɝd/', definition_en: `A vocabulary item ${index}.`,
   created_at: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString() });
-async function answer(repository: Repository, entryId: string): Promise<ReviewInput> {
+async function answer(repository: Repository, entryId: string, now = new Date(), kind: StudyCard['kind'] = 'recognition'): Promise<ReviewInput> {
   const data = await repository.load();
-  const card = data.cards.find(card => card.entry_id === entryId && card.kind === 'recognition')!;
-  const now = new Date();
+  const card = data.cards.find(card => card.entry_id === entryId && card.kind === kind)!;
   return { operation_id: crypto.randomUUID(), card_id: card.id, expected_revision: card.revision,
     rating: 3, reviewed_at: now.toISOString(), next_state: schedule(card, 3, data.settings, now) };
 }
@@ -140,5 +139,72 @@ describe('explicit demo transactional persistence', () => {
     invalid.data.entries = [];
     await expect(repository.restoreBackup(invalid)).rejects.toThrow('引用');
     expect(await repository.load()).toEqual(current);
+  });
+
+  it('rejects old minute schedules and repeat or sibling reviews before the next eligible day', async () => {
+    const repository = createDemoRepository();
+    await repository.saveSettings({ ...defaultSettings(), production_enabled: true, timezone: 'America/New_York' });
+    const item = { ...entry(0), meaning_zh: '词' };
+    await repository.saveEntries([item]);
+    const at = new Date('2026-11-01T04:30:00.000Z'); // 00:30 before the 25-hour DST day.
+    const input = await answer(repository, item.id, at);
+    const minute = { ...input, next_state: { ...input.next_state, due: new Date(+at + 60000).toISOString() } };
+    await expect(repository.submitReview(minute)).rejects.toThrow('复习调度间隔无效，请刷新页面后重试');
+    expect((await repository.load()).reviews).toHaveLength(0);
+    await repository.submitReview(input);
+    await repository.submitReview(input);
+    const after = await repository.load();
+    expect(after.reviews).toHaveLength(1);
+    expect(after.cards.find(card => card.kind === 'production')?.bury_until).toBe('2026-11-02T05:00:00.000Z');
+    for (const kind of ['recognition', 'production'] as const) {
+      // Exactly 24 elapsed hours still lands on the same New York calendar day.
+      await expect(repository.submitReview(await answer(repository, item.id, new Date(+at + 86400000), kind)))
+        .rejects.toThrow('复习调度间隔无效');
+    }
+    expect(await repository.load()).toEqual(after);
+    const next = await answer(repository, item.id, new Date(nextEligibleReviewAt(at, after.settings.timezone)));
+    await repository.submitReview(next);
+    expect((await repository.load()).reviews).toHaveLength(2);
+    await repository.undoReview(next.operation_id);
+    expect((await repository.load()).cards.find(card => card.id === input.card_id)?.state).toEqual(input.next_state);
+  });
+
+  it('normalizes legacy live due dates without changing history and preserves retry and undo safety', async () => {
+    const at = new Date('2026-01-01T12:00:00.000Z');
+    const snapshot: Snapshot = emptySnapshot();
+    snapshot.settings.timezone = 'America/New_York';
+    const item = { ...entry(0), revision: 1 };
+    const before: StudyCard = { id: crypto.randomUUID(), entry_id: item.id, kind: 'recognition', state: initialState(at), revision: 1, bury_until: null };
+    const nextState = { ...schedule(before, 3, snapshot.settings, at), state: 1, scheduled_days: 0, learning_steps: 1,
+      due: new Date(+at + 600000).toISOString() };
+    const after = { ...before, state: nextState, revision: 2 };
+    const input: ReviewInput = { operation_id: crypto.randomUUID(), card_id: before.id, expected_revision: 1, rating: 3,
+      reviewed_at: at.toISOString(), next_state: nextState };
+    snapshot.entries.push(item); snapshot.cards.push(after);
+    snapshot.reviews.push({ id: input.operation_id, card_id: after.id, entry_id: item.id, rating: 3,
+      reviewed_at: input.reviewed_at, before, after: structuredClone(after), undone: false });
+    const repository = createDemoRepository(snapshot);
+    const migrated = await repository.load();
+    expect(migrated.cards[0].state).toEqual({ ...nextState, due: '2026-01-02T12:00:00.000Z' });
+    expect(migrated.cards[0].revision).toBe(3);
+    expect(Date.parse(migrated.cards[0].state.due)).toBeLessThan(Date.now());
+    expect(migrated.reviews).toEqual(snapshot.reviews);
+    await repository.submitReview(input); // A committed minute-based retry predates the policy.
+    expect(await repository.load()).toEqual(migrated);
+    await repository.undoReview(input.operation_id);
+    expect((await repository.load()).cards[0].state).toEqual(before.state);
+    await repository.restoreBackup(exportBackup(snapshot));
+    const restored = await repository.load();
+    expect(restored.cards[0].state.due).toBe('2026-01-02T12:00:00.000Z');
+    expect(restored.reviews).toEqual(snapshot.reviews);
+    await expect(repository.undoReview(input.operation_id)).rejects.toThrow('无法撤销');
+    // Even a backup with pre-normalized due but unchanged historical versions cannot
+    // make a restore look like the one-revision migration-only undo exception.
+    values.clear();
+    const normalizedBackup = exportBackup(snapshot);
+    normalizedBackup.data.cards[0].state.due = '2026-01-02T12:00:00.000Z';
+    const fresh = createDemoRepository();
+    await fresh.restoreBackup(normalizedBackup);
+    await expect(fresh.undoReview(input.operation_id)).rejects.toThrow('无法撤销');
   });
 });

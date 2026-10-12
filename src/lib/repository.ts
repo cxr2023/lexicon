@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Backup, Entry, Repository, ReviewInput, Settings, Snapshot, StudyBatch, StudyCard } from '../types';
-import { defaultSettings, emptySnapshot, initialState, isReady, learningDay } from './domain';
+import { defaultSettings, emptySnapshot, initialState, isReady, nextEligibleReviewAt } from './domain';
 import { validateBackup } from './backup';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -25,7 +25,7 @@ function maintainCards(snapshot: Snapshot) {
     for (const kind of kinds) {
       if (!snapshot.cards.some(card => card.entry_id === entry.id && card.kind === kind)) {
         const until = snapshot.reviews.filter(event => event.entry_id === entry.id && !event.undone)
-          .map(event => nextLearningDay(event.reviewed_at, snapshot.settings.timezone)).sort().at(-1);
+          .map(event => nextReviewTime(event.reviewed_at, snapshot.settings.timezone)).sort().at(-1);
         snapshot.cards.push({ id: crypto.randomUUID(), entry_id: entry.id, kind, state: initialState(), revision: 1,
           bury_until: until && Date.parse(until) > Date.now() ? until : null });
       }
@@ -33,16 +33,21 @@ function maintainCards(snapshot: Snapshot) {
   }
 }
 
-// Find the next midnight in the account timezone, including DST transitions.
-function nextLearningDay(at: string, timezone: string): string {
-  const day = learningDay(at, timezone);
-  let lo = new Date(at).getTime(), hi = lo + 27 * 60 * 60 * 1000;
-  while (hi - lo > 1) {
-    const mid = Math.floor((hi + lo) / 2);
-    if (learningDay(new Date(mid), timezone) === day) lo = mid;
-    else hi = mid;
+function nextReviewTime(at: string, timezone: string): string {
+  return new Date(nextEligibleReviewAt(at, timezone)).toISOString();
+}
+
+// Old backups and undo snapshots may contain minute-based schedules. Only live cards
+// are normalized: historical before/after states must remain exact for idempotent retries.
+function normalizeDailyCards(snapshot: Snapshot) {
+  for (const card of snapshot.cards) {
+    if (!card.state.last_review || card.state.reps === 0) continue;
+    const earliest = nextEligibleReviewAt(card.state.last_review, snapshot.settings.timezone);
+    if (Date.parse(card.state.due) < earliest) {
+      card.state.due = new Date(earliest).toISOString();
+      card.revision += 1;
+    }
   }
-  return new Date(hi).toISOString();
 }
 
 function updateBatches(snapshot: Snapshot, entryId: string, complete: boolean) {
@@ -70,11 +75,21 @@ function sameSubmission(event: Snapshot['reviews'][number], input: ReviewInput) 
     Object.entries(event.after.state).every(([key, value]) => input.next_state[key as keyof typeof input.next_state] === value);
 }
 
+function sameCard(left: StudyCard, right: StudyCard) {
+  return (['id', 'entry_id', 'kind', 'revision', 'bury_until'] as const).every(key => left[key] === right[key]) &&
+    Object.keys(left.state).length === Object.keys(right.state).length &&
+    Object.entries(left.state).every(([key, value]) => right.state[key as keyof typeof right.state] === value);
+}
+
 function submit(snapshot: Snapshot, input: ReviewInput) {
   const previous = snapshot.reviews.find(event => event.id === input.operation_id);
   if (previous) {
     if (previous.undone || !sameSubmission(previous, input)) fail('此提交编号已使用，请刷新后重新评分。');
     return;
+  }
+  if (!Number.isFinite(Date.parse(input.reviewed_at)) || !Number.isFinite(Date.parse(input.next_state.due)) ||
+    Date.parse(input.next_state.due) < nextEligibleReviewAt(input.reviewed_at, snapshot.settings.timezone)) {
+    fail('复习调度间隔无效，请刷新页面后重试。');
   }
   const card = snapshot.cards.find(item => item.id === input.card_id);
   if (!card) fail('词条已被删除，请刷新学习队列。');
@@ -84,6 +99,13 @@ function submit(snapshot: Snapshot, input: ReviewInput) {
   if (![1, 2, 3, 4].includes(input.rating) || !Number.isFinite(Date.parse(input.reviewed_at)) ||
     input.next_state.reps !== card.state.reps + 1 || input.next_state.last_review !== input.reviewed_at ||
     Date.parse(input.next_state.due) < Date.parse(input.reviewed_at)) fail('评分数据无效，请刷新后重试。');
+  const lastReviews = [
+    ...snapshot.cards.filter(item => item.entry_id === card.entry_id && item.state.reps > 0).map(item => item.state.last_review),
+    ...snapshot.reviews.filter(event => event.entry_id === card.entry_id && !event.undone).map(event => event.reviewed_at),
+  ].filter((at): at is string => !!at);
+  if (lastReviews.some(at => Date.parse(input.reviewed_at) < nextEligibleReviewAt(at, snapshot.settings.timezone))) {
+    fail('复习调度间隔无效，请刷新页面后重试。');
+  }
   const before = clone(card);
   card.state = clone(input.next_state);
   card.revision += 1;
@@ -91,7 +113,7 @@ function submit(snapshot: Snapshot, input: ReviewInput) {
   snapshot.reviews.push({ id: input.operation_id, card_id: card.id, entry_id: card.entry_id, rating: input.rating,
     reviewed_at: input.reviewed_at, before, after: clone(card), undone: false });
   if (card.kind === 'recognition') updateBatches(snapshot, card.entry_id, true);
-  const until = nextLearningDay(input.reviewed_at, snapshot.settings.timezone);
+  const until = nextReviewTime(input.reviewed_at, snapshot.settings.timezone);
   for (const sibling of snapshot.cards.filter(other => other.entry_id === card.entry_id && other.id !== card.id)) {
     if (!sibling.bury_until || sibling.bury_until < until) { sibling.bury_until = until; sibling.revision += 1; }
   }
@@ -103,7 +125,11 @@ function undo(snapshot: Snapshot, id: string) {
   if (event.undone) return;
   const latest = [...snapshot.reviews].reverse().find(item => !item.undone);
   const card = snapshot.cards.find(item => item.id === event.card_id);
-  if (latest?.id !== id || !card || card.revision !== event.after.revision) fail('已有更新的学习操作，无法撤销这条评分。');
+  const normalizedAfter = clone(event.after);
+  normalizeDailyCards({ ...snapshot, cards: [normalizedAfter] });
+  if (latest?.id !== id || !card || (card.revision !== event.after.revision && !sameCard(card, normalizedAfter))) {
+    fail('已有更新的学习操作，无法撤销这条评分。');
+  }
   Object.assign(card, clone(event.before), { revision: card.revision + 1 });
   event.undone = true;
   if (card.kind === 'recognition' && event.before.state.reps === 0) {
@@ -114,7 +140,7 @@ function undo(snapshot: Snapshot, id: string) {
   for (const sibling of snapshot.cards.filter(other => other.entry_id === card.entry_id && other.id !== card.id)) {
     const relevant = snapshot.reviews.filter(other => !other.undone && other.entry_id === card.entry_id && other.card_id !== sibling.id);
     const until = relevant.reduce<string | null>((best, other) => {
-      const value = nextLearningDay(other.reviewed_at, snapshot.settings.timezone);
+      const value = nextReviewTime(other.reviewed_at, snapshot.settings.timezone);
       return !best || value > best ? value : best;
     }, null);
     if (sibling.bury_until !== until) { sibling.bury_until = until; sibling.revision += 1; }
@@ -138,7 +164,9 @@ export function createDemoRepository(seed?: Snapshot): Repository {
     const execute = async () => {
       const work = () => {
         const snapshot = read();
+        normalizeDailyCards(snapshot);
         const result = action(snapshot);
+        normalizeDailyCards(snapshot);
         // Validate the entire graph before committing a mutation; failed imports are atomic.
         validateBackup({ version: 1, exported_at: new Date().toISOString(), data: snapshot });
         localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(snapshot));
@@ -198,8 +226,11 @@ export function createDemoRepository(seed?: Snapshot): Repository {
       const restored = clone(validateBackup(backup).data);
       validateSettings(restored.settings);
       // Move all revisions beyond both snapshots so an in-flight pre-restore mutation cannot win.
-      const revision = [snapshot.entries, snapshot.cards, restored.entries, restored.cards]
-        .reduce((maximum, records) => records.reduce((inner, record) => Math.max(inner, record.revision), maximum), 0) + 1;
+      const liveRevision = [snapshot.entries, snapshot.cards, restored.entries, restored.cards]
+        .reduce((maximum, records) => records.reduce((inner, record) => Math.max(inner, record.revision), maximum), 0);
+      // Skip the single revision reserved for legacy due normalization; restored history
+      // must never pass the narrowly scoped migration-only undo exception.
+      const revision = restored.reviews.reduce((maximum, event) => Math.max(maximum, event.before.revision, event.after.revision), liveRevision) + 2;
       for (const entry of restored.entries) entry.revision = revision;
       for (const card of restored.cards) card.revision = revision;
       Object.assign(snapshot, restored);
