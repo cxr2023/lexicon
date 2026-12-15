@@ -374,7 +374,16 @@ fieldset { min-width: 0; }
 .manual-review-card .secondary .keycap { color: #94a085; border-color: #dce2d1; }
 .manual-review-notes { margin-top: 22px; padding: 15px 17px; background: #f5f6ee; border-radius: 7px; }
 .manual-review-notes>span { color: #919a85; font-size: 10px; }
-.manual-review-notes p { font-size: 12px; line-height: 1.9; color: #6e7b64; margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-content { color: #394f40; font-size: 14px; line-height: 1.9; overflow-wrap: anywhere; white-space: pre-wrap; text-align: left; }
+.note-image { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; border-radius: 10px; }
+.manual-review-notes .note-content { margin-top: 6px; }
+.study-notes { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 12px; }
+.study-notes summary { cursor: pointer; padding: 8px 0; color: var(--green); font-size: 13px; }
+.study-notes[open] summary { margin-bottom: 8px; }
+.note-tools { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.note-tools label { margin-right: auto; font-weight: 500; }
+.note-preview { background: var(--white); padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
+.note-editor small.error-message { color: var(--red); margin: 0; }
 .manual-review-navigation { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 18px; }
 .manual-review-navigation .btn { min-width: 112px; }
 .manual-review-navigation>span,.manual-review-end { font-size: 10px; color: #99a18a; text-align: center; }

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { Entry } from '../types';
 import { WordFormsEditor } from './WordForms';
+import { NoteEditor } from './NoteContent';
 
 export const typeLabels: Record<Entry['type'], string> = { word: '单词', phrase: '短语', idiom: '习惯用语', sentence: '句子' };
 
@@ -23,7 +24,7 @@ export default function EntryEditor({ entry, onChange, disabled = false, showPre
       <div className="field field-wide"><label htmlFor={`${prefix}-usage`}>用法与搭配</label><textarea id={`${prefix}-usage`} value={entry.usage} onChange={event => set('usage', event.target.value)} placeholder="常见搭配、语气或易混辨析" rows={2} /></div>
       <div className="field"><label htmlFor={`${prefix}-tags`}>标签</label><input id={`${prefix}-tags`} value={tagsText} onChange={event => { setTagsText(event.target.value); set('tags', [...new Set(event.target.value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))]); }} placeholder="工作, 日常, 阅读" /></div>
       <div className="field"><label htmlFor={`${prefix}-source`}>来源</label><input id={`${prefix}-source`} value={entry.source} onChange={event => set('source', event.target.value)} placeholder="书名、文章或链接" /></div>
-      <div className="field field-wide"><label htmlFor={`${prefix}-notes`}>个人笔记</label><textarea id={`${prefix}-notes`} value={entry.notes} onChange={event => set('notes', event.target.value)} rows={3} /></div>
+      <NoteEditor id={`${prefix}-notes`} notes={entry.notes} onChange={notes => set('notes', notes)} />
     </div>
     <WordFormsEditor value={entry.word_forms} onChange={value => set('word_forms', value)} />
     {showPreferences && <div className="checkbox-row"><label><input type="checkbox" checked={entry.favorite} onChange={event => set('favorite', event.target.checked)} /> 收藏词条</label><label><input type="checkbox" checked={entry.suspended} onChange={event => set('suspended', event.target.checked)} /> 暂停学习</label></div>}
