@@ -4,6 +4,7 @@ import { eligibleCards, isReady, nextReviewDue, previewIntervals, schedule } fro
 import type { RatingValue, ReviewInput, StudyCard, WorkspaceProps } from '../types';
 import WordForms from './WordForms';
 import NoteContent from './NoteContent';
+import QuizPanel from './QuizPanel';
 
 const ratingLabels: Record<RatingValue, [string, string]> = {
   1: ['忘了', '没有想起或含义不对'], 2: ['费力想起', '答对了，但很费力'],
@@ -175,7 +176,7 @@ export default function Study({ snapshot, repository, refresh, notify, mode, nav
     } finally { busyRef.current = false; setBusy(false); }
   };
   const remove = async () => {
-    if (!entry || busyRef.current || pending || !window.confirm(`永久删除「${entry.term}」？\n\n这将删除该词条、所有练习卡和复习记录。删除后无法撤销，也不会再复习。`)) return;
+    if (!entry || busyRef.current || pending || !window.confirm(`永久删除「${entry.term}」？\n\n这将删除该词条、所有练习卡、复习记录以及关联的试卷和错题。删除后无法撤销，也不会再复习。`)) return;
     await applyChange(() => repository.deleteEntry(entry.id, entry.revision), '词条及其学习记录已永久删除。');
   };
   const pause = async () => {
@@ -215,6 +216,7 @@ export default function Study({ snapshot, repository, refresh, notify, mode, nav
       <article className="flashcard panel"><div className="flashcard-meta"><span className="tag">{card.kind === 'recognition' ? '英 → 义 · 理解' : card.kind === 'production' ? '中 → 英 · 表达' : '语境填空'}</span><span className="muted">{card.state.reps ? '再次相遇' : '初次相识'}</span></div><div className="flashcard-question"><h2 className={card.kind === 'recognition' ? 'english-term' : 'question-text'}>{card.kind === 'recognition' ? entry.term : card.kind === 'production' ? entry.meaning_zh : clozeText}</h2>{card.kind === 'recognition' && <p className="ipa big-ipa">{entry.ipa_us}<span>美式</span></p>}<p className="recall-hint">{card.kind === 'recognition' ? '想一想它的意思，用中文或英文解释都可以。' : '先回忆目标表达，再对照参考答案。'}</p></div>
       {inputEnabled && <label className="field answer-input"><span>我的回答（仅辅助回忆，不自动判分）</span><textarea rows={2} value={answer} onChange={e => setAnswer(e.target.value)} placeholder="把想到的意思或表达写下来…" disabled={busy || !!pending}/></label>}
       {!revealed ? <div className="reveal-area"><button className="btn primary reveal-button" onClick={() => setRevealed(true)}><Eye size={18}/>显示答案<span className="keycap">空格</span></button><button className="text-link" onClick={() => setInputEnabled(v => !v)}>{inputEnabled ? '收起输入框' : '想写下来？打开输入框'}</button></div> : <div className="flashcard-answer" aria-live="polite">{card.kind !== 'recognition' && <div className="answer-term"><h3>{entry.term}</h3><p className="ipa">{entry.ipa_us}</p></div>}<span className="eyebrow">MEANING IN ENGLISH</span><p className="english-definition">{entry.definition_en}</p>{entry.meaning_zh && <div className="chinese-answer">{showChinese ? <p>{entry.meaning_zh}</p> : <button className="text-link" onClick={() => setShowChinese(true)}>展开中文释义</button>}</div>}{entry.example && <blockquote><p>{entry.example.replace(/\{\{|\}\}/g, '')}</p>{entry.example_translation && showChinese && <small>{entry.example_translation}</small>}</blockquote>}{entry.usage && <p className="usage-note">{entry.usage}</p>}<WordForms forms={entry.word_forms} />
+        <QuizPanel entry={entry} repository={repository} snapshot={snapshot} refresh={refresh} />
         {entry.notes && <details className="study-notes" key={card.id}>
           <summary>个人笔记</summary>
           <NoteContent notes={entry.notes} />

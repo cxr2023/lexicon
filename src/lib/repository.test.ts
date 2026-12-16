@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDemoRepository } from './repository';
 import { createEntry, defaultSettings, emptySnapshot, initialState, nextEligibleReviewAt, schedule } from './domain';
 import { exportBackup } from './backup';
@@ -21,6 +21,39 @@ async function answer(repository: Repository, entryId: string, now = new Date(),
 beforeEach(() => { values.clear(); });
 
 describe('explicit demo transactional persistence', () => {
+  it('isolates quiz progress, retries lost responses and restores new and legacy backups safely', async () => {
+    const item = { ...entry(1), revision: 1 };
+    const question = { stem: 'Pick one.', opts: ['A', 'B', 'C', 'D'], correct: 1, why: '解释' };
+    const paper = { minutes: 1, sections: [{ name: 'Part', zh: '分组', instruction: 'Choose.', items: [question] }] };
+    const quiz = { entry_id: item.id, revision: 1, paper, progress: {} };
+    const repository = createDemoRepository({ ...emptySnapshot(), entries: [item], quizzes: [quiz] });
+    await repository.startBatch();
+    const original = await repository.load();
+    const progress = { run: { ids: [1], flags: [1], answers: [0], at: 1 } };
+    await expect(repository.saveQuizProgress(item.id, 1, progress)).resolves.toBe(2);
+    const retry = { run: { at: 1, ids: [1], flags: [1], answers: [0] } };
+    await expect(repository.saveQuizProgress(item.id, 1, retry)).resolves.toBe(2);
+    await expect(repository.saveQuizProgress(item.id, 1, {})).rejects.toMatchObject({ code: 'PT409' });
+    await expect(repository.saveQuizProgress(item.id, 2, { pending: [2] })).rejects.toThrow('progress');
+    const saved = await createDemoRepository().load();
+    expect(saved).toEqual({ ...original, quizzes: [{ ...quiz, revision: 2, progress }] });
+    const legacy = exportBackup(original);
+    delete legacy.data.quizzes;
+    await repository.restoreBackup(legacy);
+    expect((await repository.load()).quizzes).toEqual([{ ...quiz, revision: 4, progress }]);
+    await expect(repository.saveQuizProgress(item.id, 2, progress)).rejects.toMatchObject({ code: 'PT409' });
+    const incoming = exportBackup(original);
+    incoming.data.quizzes![0].revision = 8;
+    await repository.restoreBackup(incoming);
+    const restored = await repository.load();
+    expect(restored.quizzes).toEqual([{ ...quiz, revision: 10 }]);
+    await repository.deleteEntry(item.id, restored.entries[0].revision);
+    expect((await repository.load()).quizzes).toEqual([]);
+    await expect(repository.saveQuizProgress(item.id, 10, progress)).rejects.toMatchObject({ code: 'PT409' });
+    await repository.restoreBackup(incoming);
+    await repository.restoreBackup(exportBackup(emptySnapshot()));
+    expect((await repository.load()).quizzes).toEqual([]);
+  });
   it('learns successive 10-item batches without a daily cap and restores pending work', async () => {
     const repository = createDemoRepository();
     await repository.saveEntries(Array.from({ length: 24 }, (_, index) => entry(index)));
@@ -207,4 +240,35 @@ describe('explicit demo transactional persistence', () => {
     await fresh.restoreBackup(normalizedBackup);
     await expect(fresh.undoReview(input.operation_id)).rejects.toThrow('无法撤销');
   });
+});
+
+it('uses the private snapshot RPC and only falls back on installations missing the new RPC', async () => {
+  const rpc = vi.fn();
+  vi.resetModules();
+  vi.stubEnv('VITE_SUPABASE_URL', 'https://example.org');
+  vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'example');
+  vi.doMock('@supabase/supabase-js', () => ({ createClient: () => ({ rpc }) }));
+  try {
+    const repository = (await import('./repository')).createCloudRepository();
+    const snapshot = { ...emptySnapshot(), quizzes: [] };
+    rpc.mockResolvedValueOnce({ data: snapshot });
+    await expect(repository.load()).resolves.toEqual(snapshot);
+    expect(rpc).toHaveBeenCalledWith('load_snapshot_with_quizzes', { p_timezone: expect.any(String) });
+    rpc.mockResolvedValueOnce({ error: { code: '42501', message: '拒绝访问' } });
+    await expect(repository.load()).rejects.toMatchObject({ code: '42501' });
+    expect(rpc).toHaveBeenCalledTimes(2);
+    rpc.mockResolvedValueOnce({ error: { code: 'PGRST202' } }).mockResolvedValueOnce({ data: emptySnapshot() });
+    await expect(repository.load()).resolves.toEqual(emptySnapshot());
+    expect(rpc).toHaveBeenLastCalledWith('load_snapshot', { p_timezone: expect.any(String) });
+    const id = crypto.randomUUID();
+    rpc.mockResolvedValueOnce({ data: 3 });
+    await expect(repository.saveQuizProgress(id, 2, {})).resolves.toBe(3);
+    expect(rpc).toHaveBeenLastCalledWith('save_quiz_progress', { p_entry_id: id, p_expected_revision: 2, p_progress: {} });
+    rpc.mockResolvedValueOnce({ error: { code: 'PT409', message: '版本冲突' } });
+    await expect(repository.saveQuizProgress(id, 1, {})).rejects.toMatchObject({ code: 'PT409' });
+  } finally {
+    vi.doUnmock('@supabase/supabase-js');
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });

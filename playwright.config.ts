@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: 'e2e.spec.ts',
+  testMatch: ['e2e.spec.ts', 'quiz.spec.ts'],
   outputDir: 'test-results/artifacts',
   fullyParallel: false,
   workers: 1,

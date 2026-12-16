@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { validateBackup } from '../../src/lib/backup';
 import { createEntry, emptySnapshot, initialState, nextEligibleReviewAt, schedule } from '../../src/lib/domain';
 import type { ReviewInput, Snapshot, StudyBatch, StudyCard, WordForms } from '../../src/types';
@@ -353,11 +353,109 @@ describe('Supabase SQL RPC contracts on PostgreSQL', () => {
     } finally { await db.exec('rollback'); }
   });
 
+  describe('private entry quizzes', () => {
+    const item = { stem: 'Pick a color.', opts: ['red', 'dog', 'cat', 'fox'], correct: 0, why: 'Red is a color.' };
+    const figure = { title: 'A square', caption: 'Shapes', alt: 'square', image: 'data:image/svg+xml;base64,PHN2Zy8+', count: 1 };
+    const section = { name: 'Basics', zh: '基础', instruction: 'Choose one.', items: [item, { ...item, stem: 'Pick another color.' }], figure };
+    const paper = { minutes: 5, sections: [section] };
+    const run = { ids: [1, 2], answers: [1, null], flags: [2], at: 2 };
+    const withQuizzes = () => rpc<Required<Snapshot>>('load_snapshot_with_quizzes');
+    const restore = (data: unknown) => rpc('restore_backup', [{ version: 1, exported_at: new Date().toISOString(), data }]);
+    beforeEach(async () => {
+      const entries = [makeEntry(51), makeEntry(52)];
+      await restore({ ...emptySnapshot(), entries, quizzes: [] });
+      await rpc('start_next_batch');
+      await rpc('submit_review', [await inputFor(entries[0].id)]);
+    });
+
+    it('isolates private papers, saves drafts idempotently and keeps all study records unchanged', async () => {
+      const before = await load();
+      const entry = before.entries[0];
+      expect(await withQuizzes()).toEqual({ ...before, quizzes: [] });
+      await expect(db.exec('select * from public.lexicon_entry_quizzes')).rejects.toThrow('permission denied');
+      await expect(db.exec("update public.lexicon_entry_quizzes set progress = '{}'")).rejects.toThrow('permission denied');
+      await expect(rpc('lexicon_lock_quiz_entry', [entry.id])).rejects.toThrow('permission denied');
+      await expect(rpc('add_entry_quiz', [crypto.randomUUID(), paper])).rejects.toMatchObject({ code: 'PT409' });
+      await rpc('add_entry_quiz', [entry.id, paper]);
+      const quiz = { entry_id: entry.id, revision: 1, paper, progress: {} };
+      expect((await withQuizzes()).quizzes).toEqual([quiz]);
+      await expect(rpc('add_entry_quiz', [entry.id, paper])).rejects.toMatchObject({ code: 'PT409' });
+      await sql("select set_config('request.jwt.claim.sub', $1, false)", [otherUid]);
+      try {
+        expect((await withQuizzes()).quizzes).toEqual([]);
+        await expect(rpc('save_quiz_progress', [entry.id, 1, { run }])).rejects.toMatchObject({ code: 'PT409' });
+      } finally { await sql("select set_config('request.jwt.claim.sub', $1, false)", [uid]); }
+      for (let i = 0; i < 2; i++) expect(await rpc('save_quiz_progress', [entry.id, 1, { run }])).toBe(2);
+      await expect(rpc('save_quiz_progress', [entry.id, 1, {}])).rejects.toMatchObject({ code: 'PT409' });
+      expect(await load()).toEqual(before);
+      expect(await withQuizzes()).toEqual({ ...before, quizzes: [{ ...quiz, revision: 2, progress: { run } }] });
+    });
+
+    it('rejects broken papers, dangling references and out-of-range or incomplete attempts atomically', async () => {
+      await rpc('add_entry_quiz', [(await load()).entries[0].id, paper]);
+      const before = await withQuizzes();
+      const q = before.quizzes[0];
+      for (const invalid of [
+        { run: { ...run, ids: [1, 1] } }, { run: { ...run, at: 3 } }, { run: { ...run, answers: [0] } },
+        { run: { ...run, answers: [1, 4] } }, { run: { ...run, flags: [1, 1] } },
+        { run: { ...run, ids: [1], at: 1, answers: [null] } }, { result: run },
+        { result: { ...run, ids: [2], answers: [0] } }, { pending: [0] }, { mistakes: [null] },
+        { mistakes: [true, 1] }, { mistakes: [0, [1]] }, { extra: [] },
+      ]) await expect(rpc('save_quiz_progress', [q.entry_id, q.revision, invalid])).rejects.toThrow('试卷');
+      for (const invalid of [
+        { ...paper, minutes: 0 }, { ...paper, sections: [] },
+        { ...paper, sections: [{ ...section, items: Array(101).fill(item) }] },
+        { ...paper, sections: [{ ...section, figure: { ...figure, image: 'https://invalid.example/image' } }] },
+        { ...paper, sections: [{ ...section, items: [{ ...item, correct: 4 }] }] },
+        { ...paper, sections: [{ ...section, items: [{ ...item, opts: ['one'] }] }] },
+        { ...paper, sections: [{ ...section, items: [{ ...item, stem: 'a'.repeat(2001) }] }] },
+      ]) await expect(rpc('add_entry_quiz', [before.entries[1].id, invalid])).rejects.toThrow(/试卷|试题/);
+      for (const quizzes of [[q, q], [{ ...q, progress: { result: run } }], [{ ...q, entry_id: crypto.randomUUID() }]]) {
+        await expect(restore({ ...before, quizzes })).rejects.toThrow('试卷');
+      }
+      expect(await withQuizzes()).toEqual(before);
+    });
+
+    it('restores full scores and retry drafts, handles old backups and removes deleted quizzes', async () => {
+      await rpc('add_entry_quiz', [(await load()).entries[0].id, paper]);
+      const before = await withQuizzes();
+      const q = before.quizzes[0];
+      const progress = { result: { ...run, answers: [1, 0] }, mistakes: [1, null], pending: [1],
+        run: { ids: [1], flags: [], answers: [null], at: 1 } };
+      await rpc('save_quiz_progress', [q.entry_id, q.revision, progress]);
+      const backup = await withQuizzes();
+      await restore({ ...backup, quizzes: [] });
+      expect((await withQuizzes()).quizzes).toEqual([]);
+      await restore(backup);
+      const restored = await withQuizzes();
+      expect(restored.quizzes).toEqual([{ ...q, revision: backup.quizzes[0].revision + 2, progress }]);
+      await expect(rpc('save_quiz_progress', [q.entry_id, backup.quizzes[0].revision, progress])).rejects.toMatchObject({ code: 'PT409' });
+      await restore(await load());
+      const latest = await withQuizzes();
+      expect(latest.quizzes).toEqual([{ ...q, revision: restored.quizzes[0].revision + 2, progress }]);
+      await expect(rpc('delete_entry', [q.entry_id, 0])).rejects.toMatchObject({ code: 'PT409' });
+      expect(await withQuizzes()).toEqual(latest);
+      await rpc('delete_entry', [q.entry_id, latest.entries.find(e => e.id === q.entry_id)!.revision]);
+      const afterDelete = await load();
+      expect((await withQuizzes()).quizzes).toEqual([]);
+      await expect(rpc('save_quiz_progress', [q.entry_id, latest.quizzes[0].revision, progress])).rejects.toMatchObject({ code: 'PT409' });
+      await restore(backup);
+      await restore(afterDelete);
+      expect((await withQuizzes()).quizzes).toEqual([]);
+    });
+  });
+
   it('requires a signed-in user for every RPC', async () => {
     await sql(`select set_config('request.jwt.claim.sub', '', false)`);
     await expect(load()).rejects.toThrow('请先登录');
+    await expect(rpc('load_snapshot_with_quizzes')).rejects.toThrow('请先登录');
+    await expect(rpc('save_quiz_progress', [uid, 1, {}])).rejects.toThrow('请先登录');
+    await expect(rpc('add_entry_quiz', [uid, {}])).rejects.toThrow('请先登录');
     await db.exec('set role anon');
     await expect(load()).rejects.toThrow('permission denied');
+    await expect(rpc('load_snapshot_with_quizzes')).rejects.toThrow('permission denied');
+    await expect(rpc('save_quiz_progress', [uid, 1, {}])).rejects.toThrow('permission denied');
+    await expect(rpc('add_entry_quiz', [uid, {}])).rejects.toThrow('permission denied');
     await db.exec('set role authenticated');
     await sql(`select set_config('request.jwt.claim.sub', $1, false)`, [uid]);
   });

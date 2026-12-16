@@ -110,6 +110,85 @@ function validateEntry(value: unknown, path: string): Entry {
   if (Object.hasOwn(entry, 'word_forms')) validateWordForms(entry.word_forms, `${path}.word_forms`);
   return entry as unknown as Entry;
 }
+
+function quizText(value: unknown, path: string) {
+  if (typeof value !== 'string' || !value || value.length > 4000 || (value.length > 2000 && Array.from(value).length > 2000)) {
+    fail(path, '必须是 1–2000 个字符的文本。');
+  }
+}
+
+function validatePaper(value: unknown, path: string): number {
+  const paper = object(value, path, ['minutes', 'sections']);
+  numeric(paper.minutes, `${path}.minutes`, 1, 300, true);
+  const sections = array(paper.sections, `${path}.sections`, 26);
+  if (!sections.length) fail(path, '试卷至少需要一个部分。');
+  let total = 0;
+  sections.forEach((section, i) => {
+    const part = `${path}.sections[${i}]`;
+    const group = object(section, part, ['name', 'zh', 'instruction', 'items'], ['figure']);
+    for (const key of ['name', 'zh', 'instruction']) quizText(group[key], `${part}.${key}`);
+    const items = array(group.items, `${part}.items`, 100);
+    if (!items.length) fail(part, '每个部分至少需要一道题。');
+    total += items.length;
+    if (total > 100) fail(path, '试卷最多 100 题。');
+    if (Object.hasOwn(group, 'figure')) {
+      const fig = `${part}.figure`;
+      const figure = object(group.figure, fig, ['title', 'image', 'alt', 'caption', 'count']);
+      for (const key of ['title', 'alt', 'caption']) quizText(figure[key], `${fig}.${key}`);
+      numeric(figure.count, `${fig}.count`, 1, items.length, true);
+      text(figure.image, `${fig}.image`, 100_000);
+      if (!/^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/.test(figure.image)) fail(fig, '图示必须是内嵌的 SVG 图片。');
+    }
+    items.forEach((item, j) => {
+      const at = `${part}.items[${j}]`;
+      const question = object(item, at, ['stem', 'opts', 'correct', 'why']);
+      for (const key of ['stem', 'why']) quizText(question[key], `${at}.${key}`);
+      const options = array(question.opts, `${at}.opts`, 4);
+      if (options.length !== 4) fail(at, '每题必须有四个选项。');
+      options.forEach((option, k) => quizText(option, `${at}.opts[${k}]`));
+      numeric(question.correct, `${at}.correct`, 0, 3, true);
+    });
+  });
+  // Match PostgreSQL jsonb::text, which adds one space after each structural comma or colon.
+  let spaces = 0;
+  const json = JSON.stringify(paper, (_, item) => {
+    if (item && typeof item === 'object') {
+      const n = Object.keys(item).length;
+      spaces += Math.max(0, n - 1) + (Array.isArray(item) ? 0 : n);
+    }
+    return item;
+  });
+  if (new TextEncoder().encode(json).byteLength + spaces > 250_000) fail(path, '试卷过大。');
+  return total;
+}
+
+function validateQuizProgress(value: unknown, path: string, total: number) {
+  const progress = object(value, path, [], ['run', 'result', 'mistakes', 'pending']);
+  function questionIds(raw: unknown, key: string) {
+    const ids = array(raw, key, total);
+    for (const id of ids) numeric(id, key, 1, total, true);
+    if (new Set(ids).size !== ids.length) fail(key, '题号不能重复。');
+    return ids;
+  }
+  function answers(raw: unknown, key: string, count: number, completed = false) {
+    const choices = array(raw, key, count);
+    if (choices.length !== count) fail(key, '答案数量和题数不匹配。');
+    for (const answer of choices) if (completed || answer !== null) numeric(answer, key, 0, 3, true);
+  }
+  for (const key of ['run', 'result']) {
+    if (!Object.hasOwn(progress, key)) continue;
+    const at = `${path}.${key}`;
+    const run = object(progress[key], at, ['ids', 'answers', 'flags', 'at']);
+    const ids = questionIds(run.ids, `${at}.ids`);
+    if (!ids.length || (key === 'result' && ids.length !== total)) fail(at, '题目数量无效。');
+    choice(run.at, `${at}.at`, ids);
+    for (const id of questionIds(run.flags, `${at}.flags`)) choice(id, `${at}.flags`, ids);
+    answers(run.answers, `${at}.answers`, ids.length, key === 'result');
+  }
+  if (Object.hasOwn(progress, 'mistakes')) answers(progress.mistakes, `${path}.mistakes`, total);
+  if (Object.hasOwn(progress, 'pending')) questionIds(progress.pending, `${path}.pending`);
+}
+
 export function validateSettings(value: unknown, path = 'settings'): Settings {
   const settings = object(value, path, ['batch_size', 'timezone', 'hide_chinese', 'production_enabled', 'cloze_enabled', 'retention']);
   numeric(settings.batch_size, `${path}.batch_size`, 1, 100, true);
@@ -125,9 +204,22 @@ export function validateBackup(value: unknown): Backup {
   const backup = object(value, 'backup', ['version', 'exported_at', 'data']);
   if (backup.version !== 1) fail('version', '版本不受支持，请使用版本 1 的备份。');
   date(backup.exported_at, 'exported_at');
-  const snapshot = object(backup.data, 'data', ['entries', 'cards', 'reviews', 'batches', 'settings']);
+  const snapshot = object(backup.data, 'data', ['entries', 'cards', 'reviews', 'batches', 'settings'], ['quizzes']);
   const entries = array(snapshot.entries, 'entries', 50_000).map((entry, index) => validateEntry(entry, `entries[${index}]`));
   const entryIds = uniqueIds(entries.map(entry => entry.id), 'entries');
+  if (Object.hasOwn(snapshot, 'quizzes')) {
+    const quizzes = array(snapshot.quizzes, 'quizzes', 50_000).map((value, i) => {
+      const path = `quizzes[${i}]`;
+      const quiz = object(value, path, ['entry_id', 'revision', 'paper', 'progress']);
+      uuid(quiz.entry_id, `${path}.entry_id`);
+      if (!entryIds.has(quiz.entry_id)) fail(path, '引用了不存在的条目。');
+      numeric(quiz.revision, `${path}.revision`, 1, 1_000_000_000, true);
+      const total = validatePaper(quiz.paper, `${path}.paper`);
+      validateQuizProgress(quiz.progress, `${path}.progress`, total);
+      return quiz.entry_id;
+    });
+    uniqueIds(quizzes, 'quizzes');
+  }
   const cards = array(snapshot.cards, 'cards', 150_000).map((card, index) => validateCard(card, `cards[${index}]`, entryIds));
   uniqueIds(cards.map(card => card.id), 'cards');
   const cardById = new Map(cards.map(card => [card.id, card]));

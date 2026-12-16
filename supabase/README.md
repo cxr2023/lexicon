@@ -1,6 +1,6 @@
 # Supabase 配置
 
-1. 创建一个 Supabase 项目。到 **SQL Editor**，按文件名升序依次完整执行 `migrations/` 中所有 `.sql` 文件，每个文件执行一次。已有项目只追加尚未执行的迁移，不要重新运行建表迁移：初版之后依次是 `202610090002_conflict_status.sql`、`202610100001_word_forms.sql`、`202610120001_daily_review.sql`。已通过 Supabase CLI 管理迁移历史的项目也可使用 `supabase db push`；此前在 SQL Editor 手动执行的文件应先核对迁移历史。
+1. 创建一个 Supabase 项目。到 **SQL Editor**，按文件名升序依次完整执行 `migrations/` 中所有 `.sql` 文件，每个文件执行一次。已有项目只追加尚未执行的迁移，不要重新运行建表迁移：初版之后依次是 `202610090002_conflict_status.sql`、`202610100001_word_forms.sql`、`202610120001_daily_review.sql`、`202612160001_entry_quizzes.sql`。已通过 Supabase CLI 管理迁移历史的项目也可使用 `supabase db push`；此前在 SQL Editor 手动执行的文件应先核对迁移历史。
 2. 在 **Authentication → Sign In / Providers** 关闭允许新用户注册的开关，保留 Email 登录。在 **Authentication → Users → Add user** 创建个人邮箱密码账号并确认邮箱。网站只提供登录，不公开注册。
 3. 在项目的 **Connect / API** 页面复制 Project URL 和 **publishable key**，写入仓库根目录的 `.env.local`：
 
@@ -25,6 +25,15 @@
 - `delete_entry(p_entry_id, p_expected_revision)`：永久删除词条、卡片和复习历史，清除批次引用。
 - `save_settings(p_settings)`：验证设置并补建可选题型。
 - `restore_backup(p_backup)`：严格验证版本、字段、引用关系后一次替换，提升条目和卡片版本，拒绝恢复前未完成的旧写入。
+
+### 互动试卷
+
+`lexicon_entry_quizzes` 按用户和词条 ID 存放试卷及作答进度。客户端无法直接读写表，以下接口复用用户工作区行锁。先运行迁移，再部署新版前端。
+
+- `load_snapshot_with_quizzes(p_timezone)` 返回含 `quizzes` 的完整快照。旧版 `load_snapshot` 的格式保持不变。
+- `add_entry_quiz(p_entry_id,p_paper)` 只为已存在且没有试卷的词条添加一套试卷。结构见 `src/types.ts` 的 `QuizPaper`，题目、中文解析和可选图示均为数据，前端不会执行试卷 HTML。
+- `save_quiz_progress(p_entry_id,p_expected_revision,p_progress)` 返回保存后的版本号。进度包含进行中的答卷、上次全卷结果、每题最近一次误选和待巩固题号。旧版本写入会被拒绝，重复发送刚成功的同一份进度会返回当前版本。
+- `delete_entry` 在同一事务中清除对应试卷。新版 JSON 备份在 `restore_backup` 中恢复试卷和作答记录。旧备份若缺少 `quizzes`，保留仍有对应词条的试卷。显式空数组表示恢复为无试卷。
 
 所有 RPC 属于当前登录账号，客户端不传 user ID。应用版本冲突使用 `PT409`，经 PostgREST 返回 HTTP 409；不要改成会触发事务重试的 `40001`。内部 `lexicon_*` 辅助函数禁止客户端直接调用。客户端根据 `ts-fsrs` 计算下次状态，服务器验证状态形状、递增作答次数和版本；本产品是个人自评工具，不是防作弊考试系统。
 

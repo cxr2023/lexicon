@@ -38,7 +38,22 @@ export interface Settings {
   batch_size: number; timezone: string; hide_chinese: boolean;
   production_enabled: boolean; cloze_enabled: boolean; retention: number;
 }
-export interface Snapshot { entries: Entry[]; cards: StudyCard[]; reviews: ReviewEvent[]; batches: StudyBatch[]; settings: Settings }
+export interface QuizQuestion { stem: string; opts: string[]; correct: number; why: string }
+export interface QuizSection {
+  name: string; zh: string; instruction: string; items: QuizQuestion[];
+  figure?: { title: string; image: string; alt: string; caption: string; count: number };
+}
+export interface QuizPaper { minutes: number; sections: QuizSection[] }
+// Question numbers start at 1. Answers are zero-based choice indices, in the order of ids.
+export interface QuizRun { ids: number[]; answers: (number | null)[]; flags: number[]; at: number }
+export interface QuizProgress {
+  run?: QuizRun; result?: QuizRun; mistakes?: (number | null)[]; pending?: number[];
+}
+export interface EntryQuiz { entry_id: string; revision: number; paper: QuizPaper; progress: QuizProgress }
+export interface Snapshot {
+  entries: Entry[]; cards: StudyCard[]; reviews: ReviewEvent[]; batches: StudyBatch[]; settings: Settings;
+  quizzes?: EntryQuiz[];
+}
 export interface Backup { version: 1; exported_at: string; data: Snapshot }
 export interface ReviewInput {
   operation_id: string; card_id: string; expected_revision: number;
@@ -48,6 +63,7 @@ export interface Repository {
   mode: 'cloud' | 'demo';
   load(): Promise<Snapshot>;
   saveEntries(entries: Entry[]): Promise<void>;
+  saveQuizProgress(entryId: string, expectedRevision: number, progress: QuizProgress): Promise<number>;
   startBatch(): Promise<StudyBatch | null>;
   submitReview(input: ReviewInput): Promise<void>;
   undoReview(reviewId: string): Promise<void>;

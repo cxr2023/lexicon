@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import type { Backup, Entry, Repository, ReviewInput, Settings, Snapshot, StudyBatch, StudyCard } from '../types';
+import type { Backup, Entry, QuizProgress, Repository, ReviewInput, Settings, Snapshot, StudyBatch, StudyCard } from '../types';
 import { defaultSettings, emptySnapshot, initialState, isReady, nextEligibleReviewAt } from './domain';
 import { validateBackup } from './backup';
 
@@ -147,6 +147,12 @@ function undo(snapshot: Snapshot, id: string) {
   }
 }
 
+// Match PostgreSQL jsonb equality for retrying an accepted write after its response was lost.
+function progressKey(progress: QuizProgress) {
+  return JSON.stringify(progress, (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+}
+
 let demoQueue: Promise<unknown> = Promise.resolve();
 export function createDemoRepository(seed?: Snapshot): Repository {
   const read = (): Snapshot => {
@@ -164,6 +170,7 @@ export function createDemoRepository(seed?: Snapshot): Repository {
     const execute = async () => {
       const work = () => {
         const snapshot = read();
+        snapshot.quizzes ??= [];
         normalizeDailyCards(snapshot);
         const result = action(snapshot);
         normalizeDailyCards(snapshot);
@@ -195,6 +202,17 @@ export function createDemoRepository(seed?: Snapshot): Repository {
       }
       maintainCards(snapshot);
     }),
+    saveQuizProgress: (entryId, expectedRevision, progress) => transact(snapshot => {
+      const quiz = snapshot.quizzes?.find(item => item.entry_id === entryId);
+      if (!quiz) throw Object.assign(new Error('试卷已被删除，请刷新词库。'), { code: 'PT409' });
+      if (quiz.revision !== expectedRevision) {
+        if (expectedRevision > 0 && quiz.revision === expectedRevision + 1 && progressKey(quiz.progress) === progressKey(progress)) return quiz.revision;
+        throw Object.assign(new Error('答题进度已在其他页面更新，请刷新后重试。'), { code: 'PT409' });
+      }
+      quiz.progress = clone(progress);
+      quiz.revision += 1;
+      return quiz.revision;
+    }),
     startBatch: () => transact(snapshot => {
       const pending = snapshot.batches.find(batch => !batch.completed_at && batch.entry_ids.some(id => !batch.completed_ids.includes(id)));
       if (pending) return pending;
@@ -215,6 +233,7 @@ export function createDemoRepository(seed?: Snapshot): Repository {
       snapshot.entries = snapshot.entries.filter(item => item.id !== id);
       snapshot.cards = snapshot.cards.filter(item => item.entry_id !== id);
       snapshot.reviews = snapshot.reviews.filter(item => item.entry_id !== id);
+      snapshot.quizzes = snapshot.quizzes?.filter(item => item.entry_id !== id);
       for (const batch of snapshot.batches) {
         batch.entry_ids = batch.entry_ids.filter(value => value !== id);
         batch.completed_ids = batch.completed_ids.filter(value => value !== id);
@@ -233,6 +252,15 @@ export function createDemoRepository(seed?: Snapshot): Repository {
       const revision = restored.reviews.reduce((maximum, event) => Math.max(maximum, event.before.revision, event.after.revision), liveRevision) + 2;
       for (const entry of restored.entries) entry.revision = revision;
       for (const card of restored.cards) card.revision = revision;
+      const liveQuizzes = snapshot.quizzes ?? [];
+      // Legacy backups predate quizzes. Keep only quizzes whose entries survive the restore.
+      if (!restored.quizzes) {
+        const ids = new Set(restored.entries.map(item => item.id));
+        restored.quizzes = liveQuizzes.filter(quiz => ids.has(quiz.entry_id));
+      }
+      const quizRevision = [...liveQuizzes, ...restored.quizzes]
+        .reduce((max, quiz) => Math.max(max, quiz.revision), 0) + 2;
+      for (const quiz of restored.quizzes) quiz.revision = quizRevision;
       Object.assign(snapshot, restored);
       maintainCards(snapshot);
     }),
@@ -244,16 +272,24 @@ export function createCloudRepository(): Repository {
   if (!client) throw new Error('尚未配置 Supabase。请配置环境变量，或明确选择本地演示。');
   const call = async <T,>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
     const { data, error } = await client.rpc(name, args);
-    if (error) throw new Error(error.message);
+    if (error) throw Object.assign(new Error(error.message), { code: error.code });
     return data as T;
   };
   return {
     mode: 'cloud',
     load: async () => {
-      const data = await call<Snapshot>('load_snapshot', { p_timezone: defaultSettings().timezone });
+      const args = { p_timezone: defaultSettings().timezone };
+      const data = await call<Snapshot>('load_snapshot_with_quizzes', args).catch(error => {
+        // Only the missing-function response identifies a pre-quiz installation.
+        if (error.code !== 'PGRST202') throw error;
+        return call<Snapshot>('load_snapshot', args);
+      });
       return validateBackup({ version: 1, exported_at: new Date().toISOString(), data }).data;
     },
     saveEntries: entries => call('save_entries', { p_entries: entries }),
+    saveQuizProgress: (entryId, expectedRevision, progress) => call<number>('save_quiz_progress', {
+      p_entry_id: entryId, p_expected_revision: expectedRevision, p_progress: progress,
+    }),
     startBatch: () => call<StudyBatch | null>('start_next_batch'),
     submitReview: input => call('submit_review', { p_input: input }),
     undoReview: reviewId => call('undo_review', { p_review_id: reviewId }),

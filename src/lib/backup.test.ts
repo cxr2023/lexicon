@@ -24,6 +24,34 @@ describe('versioned backup validation', () => {
     backup.data.entries[0].ipa_us = 'modified';
     expect(original.entries[0].ipa_us).toBe('/ˈæpəl/');
   });
+  it('roundtrips a private paper, a graded attempt and an unfinished retry, and rejects broken references', () => {
+    const original = sample();
+    const q = { stem: 'Pick one.', opts: ['A', 'B', 'C', 'D'], correct: 1, why: '解释' };
+    const figure = { title: 'Example', image: 'data:image/svg+xml;base64,PHN2Zy8+', alt: '图示', caption: 'Figure', count: 1 };
+    const section = { name: 'Part', zh: '分组', instruction: 'Choose.', items: [q, q], figure };
+    const paper = { minutes: 2, sections: [section] };
+    const run = { ids: [2], flags: [2], answers: [null], at: 2 };
+    const result = { ids: [1, 2], flags: [], answers: [1, 3], at: 1 };
+    const progress = { run, result, mistakes: [null, 3], pending: [2] };
+    const quiz = { entry_id: original.entries[0].id, revision: 3, paper, progress };
+    original.quizzes = [quiz];
+    const backup = exportBackup(original);
+    expect(parseBackup(JSON.stringify(backup)).data).toEqual(original);
+    const check = (...quizzes: unknown[]) => validateBackup({ ...backup, data: { ...original, quizzes } });
+    expect(() => check(quiz, quiz)).toThrow('重复 ID');
+    expect(() => check({ ...quiz, entry_id: crypto.randomUUID() })).toThrow('不存在的条目');
+    for (const invalid of [
+      { ...progress, mistakes: [null] }, { pending: [1, 1] }, { pending: [0] }, { mistakes: [4, null] },
+      { run: { ...run, ids: [] } }, { run: { ...run, at: 1 } }, { run: { ...run, flags: [1] } },
+      { run: { ...run, answers: [] } }, { result: run }, { result: { ...result, answers: [1, null] } },
+    ]) expect(() => check({ ...quiz, progress: invalid })).toThrow('progress');
+    for (const invalid of [
+      { ...section, items: [] }, { ...section, items: Array(101).fill(q) },
+      { ...section, items: [{ ...q, correct: 4 }] }, { ...section, items: [{ ...q, opts: ['A'] }] },
+      { ...section, items: Array(100).fill({ ...q, why: '字'.repeat(900) }) },
+      { ...section, figure: { ...figure, count: 3 } }, { ...section, figure: { ...figure, image: 'https://example.org/' } },
+    ]) expect(() => check({ ...quiz, paper: { ...paper, sections: [invalid] } })).toThrow('paper');
+  });
   it('keeps legacy v1 backups valid and roundtrips optional word-family metadata', () => {
     const legacy = sample();
     expect(Object.hasOwn(parseBackup(JSON.stringify(exportBackup(legacy))).data.entries[0], 'word_forms')).toBe(false);
