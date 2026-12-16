@@ -1,0 +1,41 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { NotebookText, X } from 'lucide-react';
+import type { Entry, WorkspaceProps } from '../types';
+import NoteContent from './NoteContent';
+import { QuizLauncher } from './QuizPanel';
+import StudyDialog from './StudyDialog';
+
+type Props = Pick<WorkspaceProps, 'snapshot' | 'repository' | 'refresh'> & { entry: Entry };
+
+export default function StudyResources({ entry, snapshot, repository, refresh }: Props) {
+  const quiz = snapshot.quizzes?.find(item => item.entry_id === entry.id);
+  const hasNotes = Boolean(entry.notes.trim());
+  if (!hasNotes && !quiz) return null;
+  return <div key={entry.id} className="study-resources" role="group" aria-label="词条资料">
+    {hasNotes && <StudyNotes entry={entry} />}
+    {quiz && <QuizLauncher compact quiz={quiz} term={entry.term}
+      repository={repository} refresh={refresh} />}
+  </div>;
+}
+
+function StudyNotes({ entry }: { entry: Entry }) {
+  const [open, setOpen] = useState(false);
+  const reading = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open) reading.current?.focus({ preventScroll: true });
+  }, [open]);
+  const close = () => setOpen(false);
+  return <>
+    <button className="study-resource" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <NotebookText size={16} aria-hidden="true" />查看笔记
+    </button>
+    {open && <StudyDialog className="notes-dialog" label={entry.term + ' 个人笔记'} onExit={close}>
+      <header className="study-dialog-head">
+        <button className="icon-button" aria-label="关闭笔记" title="关闭笔记" onClick={close}><X size={20} /></button>
+        <strong lang="en">{entry.term}</strong>
+        <span>个人笔记</span>
+      </header>
+      <div ref={reading} className="notes-scroll" tabIndex={0}><NoteContent notes={entry.notes} /></div>
+    </StudyDialog>}
+  </>;
+}

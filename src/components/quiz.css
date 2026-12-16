@@ -1,5 +1,5 @@
 .quiz-panel { margin: 20px 0; text-align: left; border-radius: 12px; border: 1px solid #d7e1cf; background: #eef3e9; padding: 16px 18px; }
-.quiz-intro, .quiz-head, .quiz-row, .quiz-actions, .quiz-record, .quiz-warning { display: flex; align-items: center; gap: 12px; }
+.quiz-intro, .study-dialog-head, .quiz-row, .quiz-actions, .quiz-record, .quiz-warning { display: flex; align-items: center; gap: 12px; }
 .quiz-intro { color: var(--green); }
 .quiz-intro svg { flex-shrink: 0; }
 .quiz-intro strong { font-size: 15px; font-weight: 600; }
@@ -10,15 +10,15 @@
 .quiz-record button:hover { text-decoration: underline; text-underline-offset: 4px; }
 .quiz-record .quiz-pending { color: #944a2b; }
 .entry-title-line .quiz-tag { color: #845b26; background: #f7edd6; }
-body:has(.quiz-dialog[open]) { overflow: hidden; }
-.quiz-dialog { width: min(740px, 94vw); height: min(820px, 92dvh); max-height: 100dvh; max-width: 100vw; background: var(--white); border: 0; color: var(--ink); border-radius: 16px; padding: 0; text-align: left; box-shadow: 0 30px 90px #152c2140; }
-.quiz-dialog[open] { display: flex; flex-direction: column; }
-.quiz-dialog::backdrop { background: #12261ec2; backdrop-filter: blur(4px); }
-.quiz-head { padding: 14px 24px; }
-.quiz-head .icon-button { color: var(--green); }
-.quiz-head strong { font: 600 24px/1.4 var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--green-dark); }
-.quiz-head span { color: #687566; font-size: 12px; margin-left: auto; white-space: nowrap; }
-.quiz-head .btn { font-size: 12px; padding: 8px 12px; }
+body:has(.study-dialog[open]) { overflow: hidden; }
+.study-dialog { width: min(740px, 94vw); height: min(820px, 92dvh); max-height: 100dvh; max-width: 100vw; background: var(--white); border: 0; color: var(--ink); border-radius: 16px; padding: 0; text-align: left; box-shadow: 0 30px 90px #152c2140; }
+.study-dialog[open] { display: flex; flex-direction: column; }
+.study-dialog::backdrop { background: #12261ec2; backdrop-filter: blur(4px); }
+.study-dialog-head { padding: 14px 24px; }
+.study-dialog-head .icon-button { color: var(--green); }
+.study-dialog-head strong { font: 600 24px/1.4 var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--green-dark); }
+.study-dialog-head span { color: #687566; font-size: 12px; margin-left: auto; white-space: nowrap; }
+.study-dialog-head .btn { font-size: 12px; padding: 8px 12px; }
 .quiz-meter { height: 3px; flex-shrink: 0; background: var(--sage); }
 .quiz-meter div { height: 100%; background: #568161; transition: width .2s; }
 .quiz-warning { padding: 10px 22px; color: #90421c; background: #fff2de; font-size: 13px; justify-content: space-between; }
@@ -73,11 +73,11 @@ body:has(.quiz-dialog[open]) { overflow: hidden; }
   .quiz-intro > svg { display: none; }
   .quiz-intro .btn { padding: 10px; gap: 5px; }
   .quiz-panel .quiz-intro p { font-size: 11px; }
-  .quiz-dialog { width: 100%; height: 100dvh; border-radius: 0; }
-  .quiz-head { padding: max(12px,env(safe-area-inset-top)) 12px 12px; gap: 7px; }
-  .quiz-head strong { font-size: 19px; }
-  .quiz-head span { font-size: 10px; }
-  .quiz-head .btn { padding: 9px; gap: 5px; }
+  .study-dialog { width: 100%; height: 100dvh; border-radius: 0; }
+  .study-dialog-head { padding: max(12px,env(safe-area-inset-top)) 12px 12px; gap: 7px; }
+  .study-dialog-head strong { font-size: 19px; }
+  .study-dialog-head span { font-size: 10px; }
+  .study-dialog-head .btn { padding: 9px; gap: 5px; }
   .quiz-scroll { padding: 15px 16px max(18px,env(safe-area-inset-bottom)); }
   .quiz-instruction { font-size: 13px; margin-bottom: 16px; }
   .quiz-stem { font-size: 17px; margin-bottom: 15px; padding-top: 16px; }
@@ -95,7 +95,7 @@ body:has(.quiz-dialog[open]) { overflow: hidden; }
   .quiz-numbers { gap: 7px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 @media (max-width: 360px) {
-  .quiz-head .btn svg, .quiz-intro .btn svg { display: none; }
+  .study-dialog-head .btn svg, .quiz-intro .btn svg { display: none; }
   .quiz-scroll { padding-inline: 12px; }
   .quiz-actions .btn { gap: 5px; }
 }

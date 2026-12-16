@@ -9,11 +9,12 @@ const stems = [
   'Which expression names a place beside a river?',
 ];
 const explanations = ['这里指河岸。', 'by the river 表示在河边。', 'riverbank 是河岸。'];
+const riverNote = '记住河水旁的那片土地。';
 
 async function openQuizDemo(page: Page, route: string) {
   const data = emptySnapshot();
   data.entries = ['The land beside a river.', 'A place that holds money.'].map((definition_en, index) =>
-    createEntry({ term: 'bank', ipa_us: '/bæŋk/', definition_en, revision: 1,
+    createEntry({ term: 'bank', ipa_us: '/bæŋk/', definition_en, revision: 1, notes: index ? '' : riverNote,
       created_at: new Date(Date.UTC(2026, 0, 1 + index)).toISOString() }));
   data.cards = data.entries.map(entry => ({
     id: crypto.randomUUID(), entry_id: entry.id, kind: 'recognition',
@@ -105,12 +106,17 @@ test('quiz follows the entry ID, resumes after reload and keeps corrected mistak
   expect(after.reviews).toEqual(initial.reviews);
 });
 
-test('quiz is hidden until reveal and shortcuts do not rate the underlying card', async ({ page }) => {
-  await openQuizDemo(page, 'today');
+test('new cards and manual browsing link to the same notes and quiz without leaking answers or shortcuts', async ({ page }) => {
+  const initial = await openQuizDemo(page, 'today');
   await page.getByRole('button', { name: '开始学习新词', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'bank', exact: true })).toBeVisible();
-  const launch = page.getByRole('button', { name: '开始答题', exact: true });
-  await expect(launch).toHaveCount(0);
+  const resources = page.locator('.flashcard-question .study-resources');
+  const notes = resources.getByRole('button', { name: '查看笔记' });
+  const launch = resources.getByRole('button', { name: /^互动试卷/ });
+  await expect(notes).toBeVisible();
+  await expect(launch).toBeVisible();
+  await expect(page.getByText(riverNote)).not.toBeVisible();
+  await expect(page.locator('.flashcard-answer')).toHaveCount(0);
   await page.getByRole('button', { name: /显示答案/ }).click();
   const before = await state(page);
   await launch.click();
@@ -130,16 +136,69 @@ test('quiz is hidden until reveal and shortcuts do not rate the underlying card'
   expect(after.batches).toEqual(before.batches);
   await page.getByRole('button', { name: /4 很轻松/ }).click();
   await expect.poll(async () => (await state(page)).reviews.length).toBe(1);
-  await page.getByRole('button', { name: '自主翻阅', exact: true }).click();
-  await expect(page.locator('.quiz-panel')).toHaveCount(0);
+  // The next card has the same spelling but no resources.
+  await expect(page.getByRole('button', { name: /显示答案/ })).toBeVisible();
+  await expect(resources).toHaveCount(0);
   await page.getByRole('button', { name: /显示答案/ }).click();
-  await page.getByRole('button', { name: '继续答题' }).click();
+  await expect(page.locator('.flashcard-answer')).toContainText('holds money');
+  await page.getByRole('button', { name: /4 很轻松/ }).click();
+  await expect.poll(async () => (await state(page)).reviews.length).toBe(2);
+  await page.getByRole('button', { name: '自主翻阅', exact: true }).click();
+  const jump = page.getByRole('combobox', { name: '跳转词条' });
+  await jump.selectOption(initial.entries[0].id);
+  await resources.getByRole('button', { name: /^继续答题/ }).click();
   await expect(quiz.locator('.quiz-stem')).toContainText(stems[1]);
   await page.keyboard.press('ArrowLeft');
   await expect(quiz.locator('.quiz-stem')).toContainText('the bank of the river');
   await page.keyboard.press('Escape');
+  await expect(jump).toHaveValue(initial.entries[0].id);
+  await expect(page.locator('#manual-review-answer')).toHaveCount(0);
+  await page.getByRole('button', { name: /显示答案/ }).click();
+  await notes.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(riverNote);
+  await page.keyboard.press('ArrowLeft');
+  await dialog.getByRole('button', { name: '关闭笔记' }).click();
+  await expect(jump).toHaveValue(initial.entries[0].id);
   await expect(page.locator('#manual-review-answer')).toBeVisible();
-  expect((await state(page)).reviews).toHaveLength(1);
+  expect((await state(page)).reviews).toHaveLength(2);
+});
+
+test('due review opens notes and quiz in place, preserving recall, draft and scheduling', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await openQuizDemo(page, 'study-new');
+  await page.getByRole('button', { name: /显示答案/ }).click();
+  await page.getByRole('button', { name: /4 很轻松/ }).click();
+  await expect.poll(async () => (await state(page)).reviews.length).toBe(1);
+  const before = await state(page);
+  await page.clock.setFixedTime(new Date(Date.parse(before.reviews[0].after.state.due) + 1000));
+  await page.goto('/#/study-review');
+  await expect(page.getByText('再次相遇', { exact: true })).toBeVisible();
+  const resources = page.locator('.flashcard-question .study-resources');
+  const notes = resources.getByRole('button', { name: '查看笔记' });
+  await page.getByRole('button', { name: /打开输入框/ }).click();
+  const draft = page.locator('.answer-input textarea');
+  await draft.fill('河岸');
+  await notes.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(riverNote);
+  await dialog.press('Space');
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await resources.getByRole('button', { name: /^互动试卷/ }).click();
+  await expect(page.locator('.quiz-stem')).toContainText('the bank of the river');
+  await page.keyboard.press('Escape');
+  await expect(draft).toHaveValue('河岸');
+  await expect(page.locator('.flashcard-answer')).toHaveCount(0);
+  await page.getByRole('button', { name: /显示答案/ }).click();
+  await notes.click();
+  await dialog.press('4');
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator('.rating-grid')).toBeVisible();
+  await expect(page.locator('.flashcard-answer')).toContainText('beside a river');
+  await expect(page).toHaveURL(/#\/study-review$/);
+  expect(await state(page)).toEqual(before);
 });
 
 test('a lost quiz save response can be retried without dropping later answers', async ({ page }) => {

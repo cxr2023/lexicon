@@ -3,8 +3,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Eye, EyeOff } from 'lucide-react';
 import { manualReviewEntries } from '../lib/domain';
 import type { WorkspaceProps } from '../types';
 import WordForms from './WordForms';
-import NoteContent from './NoteContent';
-import QuizPanel from './QuizPanel';
+import StudyResources from './StudyResources';
 
 type Scope = 'today' | 'learned';
 
@@ -71,9 +70,14 @@ export default function ManualReview({ snapshot, repository, refresh, navigate }
       <div className="manual-review-position"><span>{scope === 'today' ? '今天学过' : '全部已学'} · {entries.length} 个词条</span><span aria-live="polite">{index + 1} / {entries.length}</span></div>
       <article className="flashcard panel manual-review-card" tabIndex={-1} aria-labelledby="manual-review-term">
         <div className="flashcard-meta"><span className="tag">随时翻阅</span>{entry.suspended && <span className="muted">已暂停 · 可翻阅</span>}</div>
-        <div className="flashcard-question"><h2 className="english-term" id="manual-review-term" lang="en">{entry.term}</h2>{entry.ipa_us && <p className="ipa big-ipa">{entry.ipa_us}<span>美式</span></p>}<p className="recall-hint">先想一想它的意思，再展开看看。</p></div>
+        <div className="flashcard-question">
+          <h2 className="english-term" id="manual-review-term" lang="en">{entry.term}</h2>
+          {entry.ipa_us && <p className="ipa big-ipa">{entry.ipa_us}<span>美式</span></p>}
+          <StudyResources entry={entry} snapshot={snapshot} repository={repository} refresh={refresh} />
+          <p className="recall-hint">先想一想它的意思，再展开看看。</p>
+        </div>
         <div className="reveal-area"><button className={`btn ${revealed ? 'secondary' : 'primary'} reveal-button`} aria-expanded={revealed} aria-controls="manual-review-answer" aria-keyshortcuts="Space" onClick={toggleAnswer}>{revealed ? <EyeOff size={18} /> : <Eye size={18} />}{revealed ? '收起答案' : '显示答案'}<span className="keycap">空格</span></button></div>
-        {revealed && <div className="flashcard-answer" id="manual-review-answer" aria-live="polite"><span className="eyebrow">MEANING IN ENGLISH</span><p className="english-definition" lang="en">{entry.definition_en}</p>{entry.meaning_zh && <div className="chinese-answer">{showChinese ? <p>{entry.meaning_zh}</p> : <button className="text-link" onClick={() => setChineseKey(viewKey)}>展开中文释义</button>}</div>}{entry.example && <blockquote><p lang="en">{entry.example.replace(/\{\{|\}\}/g, '')}</p>{entry.example_translation && showChinese && <small>{entry.example_translation}</small>}</blockquote>}{entry.usage && <p className="usage-note">{entry.usage}</p>}<WordForms forms={entry.word_forms} /><QuizPanel entry={entry} repository={repository} snapshot={snapshot} refresh={refresh} />{entry.notes && <div className="manual-review-notes"><span>个人笔记</span><NoteContent notes={entry.notes} /></div>}</div>}
+        {revealed && <div className="flashcard-answer" id="manual-review-answer" aria-live="polite"><span className="eyebrow">MEANING IN ENGLISH</span><p className="english-definition" lang="en">{entry.definition_en}</p>{entry.meaning_zh && <div className="chinese-answer">{showChinese ? <p>{entry.meaning_zh}</p> : <button className="text-link" onClick={() => setChineseKey(viewKey)}>展开中文释义</button>}</div>}{entry.example && <blockquote><p lang="en">{entry.example.replace(/\{\{|\}\}/g, '')}</p>{entry.example_translation && showChinese && <small>{entry.example_translation}</small>}</blockquote>}{entry.usage && <p className="usage-note">{entry.usage}</p>}<WordForms forms={entry.word_forms} /></div>}
       </article>
       <div className="manual-review-navigation"><button className="btn secondary" disabled={index === 0} aria-keyshortcuts="ArrowLeft" onClick={() => move(-1)}><ArrowLeft size={17} /> 上一个</button><span>← → 切换 · 空格查看答案</span><button className="btn secondary" disabled={index === entries.length - 1} aria-keyshortcuts="ArrowRight" onClick={() => move(1)}>下一个 <ArrowRight size={17} /></button></div>
       {index === entries.length - 1 && <p className="manual-review-end">已到最后一个，随时可以回头再看。</p>}

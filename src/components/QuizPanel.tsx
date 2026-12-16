@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, BookOpenCheck, Check, Flag, LayoutGrid, X } from 'lucide-react';
 import type { Entry, EntryQuiz, QuizRun, Repository, WorkspaceProps } from '../types';
 import { grade, mistakesRun, newRun, questionsIn, wrongIds } from '../lib/quiz';
+import StudyDialog from './StudyDialog';
 import { useQuizSave } from './useQuizSave';
 import './quiz.css';
 
@@ -22,11 +22,11 @@ function rich(text: string) {
 export default function QuizPanel({ entry, snapshot, repository, refresh }: PanelProps) {
   const quiz = snapshot.quizzes?.find(q => q.entry_id === entry.id);
   if (!quiz) return null;
-  return <Launcher key={entry.id} quiz={quiz} repository={repository} term={entry.term} refresh={refresh} />;
+  return <QuizLauncher key={entry.id} quiz={quiz} repository={repository} term={entry.term} refresh={refresh} />;
 }
 
 type LauncherProps = { quiz: EntryQuiz; term: string; repository: Repository; refresh: () => Promise<void> };
-function Launcher({ quiz, term, repository, refresh }: LauncherProps) {
+export function QuizLauncher({ quiz, term, repository, refresh, compact = false }: LauncherProps & { compact?: boolean }) {
   const [recent, setRecent] = useState(quiz);
   const active = recent.revision > quiz.revision ? recent : quiz;
   const [session, setSession] = useState<{ paper: EntryQuiz; view: View } | null>(null);
@@ -41,31 +41,44 @@ function Launcher({ quiz, term, repository, refresh }: LauncherProps) {
     setSession(null);
     if (saved.revision !== quiz.revision) void refresh().catch(() => {});
   }
-  return <section className="quiz-panel" aria-label="互动试卷">
-    <div className="quiz-intro">
-      <BookOpenCheck size={23} aria-hidden="true" />
-      <div><strong>互动试卷</strong>
-        <p>{total} 道单选题 · 建议 {active.paper.minutes} 分钟</p>
-      </div>
-      <button className="btn primary" onClick={() => open(run ?? newRun(questions.map(q => q.id)))}>
-        {run ? '继续答题' : result ? '重做全卷' : '开始答题'} <ArrowRight size={15} />
+  const start = () => open(run ?? newRun(questions.map(q => q.id)));
+  const answered = run?.answers.filter(a => a !== null).length;
+  const records = (result || history || (run && !compact)) && <div className="quiz-record">
+    {run && !compact && <span>{run.ids.length < total ? '错题练习' : '已答'} {answered} / {run.ids.length}</span>}
+    {result && <button onClick={() => open(result, 'graded', 'summary')}>
+      {!compact && `上次全卷 ${total - wrongIds(questions, result).length} / ${total} · `}查看解析
+    </button>}
+    {!!pending.length && !run && <button className="quiz-pending" onClick={() => open(newRun(pending))}>重做错题 · {pending.length}</button>}
+    {history && <button onClick={() => open(history, 'history')}>历史错题 · {history.ids.length}</button>}
+  </div>;
+  return <>
+    {compact ? <>
+      <button className="study-resource" type="button" aria-haspopup="dialog" onClick={start}>
+        <BookOpenCheck size={16} aria-hidden="true" />
+        {run ? '继续答题' : result ? '重做全卷' : '互动试卷'}
+        <small>{run ? `${answered}/${run.ids.length}` : `${total} 题`}</small>
       </button>
-    </div>
-    {(run || result || history) && <div className="quiz-record">
-      {run && <span>{run.ids.length < total ? '错题练习' : '已答'} {run.answers.filter(a => a !== null).length} / {run.ids.length}</span>}
-      {result && <button onClick={() => open(result, 'graded', 'summary')}>上次全卷 {total - wrongIds(questions, result).length} / {total} · 查看解析</button>}
-      {!!pending.length && !run && <button className="quiz-pending" onClick={() => open(newRun(pending))}>重做错题 · {pending.length}</button>}
-      {history && <button onClick={() => open(history, 'history')}>历史错题 · {history.ids.length}</button>}
-    </div>}
-    {session && createPortal(<PaperDialog initial={session.view} quiz={session.paper} repository={repository}
-      term={term} close={close} refresh={refresh} />, document.body)}
-  </section>;
+      {records}
+    </> : <section className="quiz-panel" aria-label="互动试卷">
+      <div className="quiz-intro">
+        <BookOpenCheck size={23} aria-hidden="true" />
+        <div><strong>互动试卷</strong>
+          <p>{total} 道单选题 · 建议 {active.paper.minutes} 分钟</p>
+        </div>
+        <button className="btn primary" onClick={start}>
+          {run ? '继续答题' : result ? '重做全卷' : '开始答题'} <ArrowRight size={15} />
+        </button>
+      </div>
+      {records}
+    </section>}
+    {session && <PaperDialog initial={session.view} quiz={session.paper} repository={repository}
+      term={term} close={close} refresh={refresh} />}
+  </>;
 }
 
 function PaperDialog({ initial, quiz, repository, term, refresh, close }: LauncherProps & {
   initial: View; close: (saved: EntryQuiz) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [view, setView] = useState(initial);
   const [leaving, setLeaving] = useState(false);
@@ -88,11 +101,6 @@ function PaperDialog({ initial, quiz, repository, term, refresh, close }: Launch
   const isLast = pos === total - 1;
   const navTitle = history ? '错题目录' : solving ? '核对与交卷' : '答题结果';
 
-  useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
   useEffect(() => {
     content.current?.scrollTo(0,0);
     content.current?.focus({ preventScroll: true });
@@ -135,8 +143,6 @@ function PaperDialog({ initial, quiz, repository, term, refresh, close }: Launch
     save({ ...progress, run: fresh });
   }
   function keyboard(e: KeyboardEvent<HTMLDialogElement>) {
-    e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); exit(); return; }
     if (leaving || e.repeat || e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey || screen !== 'question') return;
     if (solving && /^[a-d]$/i.test(e.key)) { e.preventDefault(); choose(letters.indexOf(e.key.toUpperCase())); }
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -149,9 +155,8 @@ function PaperDialog({ initial, quiz, repository, term, refresh, close }: Launch
     <button className="btn primary" onClick={() => restart(pending)}>重做错题 · {pending.length}</button>;
   const historyButton = history && !progress.run && !pending.length &&
     <button className="btn primary" onClick={() => restart(run.ids)}>重做历史错题</button>;
-  return <dialog ref={dialog} className="quiz-dialog" aria-label={term + ' 互动试卷'} onKeyDown={keyboard}
-    onCancel={e => { e.preventDefault(); exit(); }}>
-    <header className="quiz-head">
+  return <StudyDialog className="quiz-dialog" label={term + ' 互动试卷'} onExit={exit} onKeyDown={keyboard}>
+    <header className="study-dialog-head">
       <button className="icon-button" aria-label="返回词条" title="返回词条" onClick={exit}><X size={20} /></button>
       <strong lang="en">{term}</strong>
       <span role="status">{error ? '未同步' : saving ? '保存中…' : repository.mode === 'cloud' ? '云端同步' : '本地练习'}</span>
@@ -240,5 +245,5 @@ function PaperDialog({ initial, quiz, repository, term, refresh, close }: Launch
         </div>
       </>}
     </div>
-  </dialog>;
+  </StudyDialog>;
 }
