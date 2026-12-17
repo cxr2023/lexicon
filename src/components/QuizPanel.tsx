@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowLeft, ArrowRight, BookOpenCheck, Check, Flag, LayoutGrid, X } from 'lucide-react';
-import type { Entry, EntryQuiz, QuizRun, Repository, WorkspaceProps } from '../types';
-import { grade, mistakesRun, newRun, questionsIn, wrongIds } from '../lib/quiz';
+import type { EntryQuiz, QuizRun, Repository } from '../types';
+import { grade, mistakesRun, newRun, questionsIn, wrongIds, type QuizLink } from '../lib/quiz';
 import StudyDialog from './StudyDialog';
 import { useQuizSave } from './useQuizSave';
 import './quiz.css';
 
-type PanelProps = Pick<WorkspaceProps, 'repository' | 'snapshot' | 'refresh'> & { entry: Entry };
 type Mode = 'solve' | 'graded' | 'history';
 type Screen = 'question' | 'summary' | 'confirm';
 type View = { mode: Mode; run: QuizRun; screen: Screen };
@@ -19,14 +18,13 @@ function rich(text: string) {
     t.startsWith('*') ? <em key={i}>{t.slice(1,-1)}</em> : t);
 }
 
-export default function QuizPanel({ entry, snapshot, repository, refresh }: PanelProps) {
-  const quiz = snapshot.quizzes?.find(q => q.entry_id === entry.id);
-  if (!quiz) return null;
-  return <QuizLauncher key={entry.id} quiz={quiz} repository={repository} term={entry.term} refresh={refresh} />;
+type LauncherProps = { quiz: EntryQuiz; term: string; repository: Repository; refresh: () => Promise<void> };
+export default function QuizPanel({ link, ...props }: Omit<LauncherProps, 'quiz'> & { link?: QuizLink; compact?: boolean }) {
+  if (!link) return null;
+  return <QuizLauncher key={link.quiz.entry_id} {...props} {...link} />;
 }
 
-type LauncherProps = { quiz: EntryQuiz; term: string; repository: Repository; refresh: () => Promise<void> };
-export function QuizLauncher({ quiz, term, repository, refresh, compact = false }: LauncherProps & { compact?: boolean }) {
+function QuizLauncher({ quiz, group, term, repository, refresh, compact = false }: LauncherProps & { group?: string; compact?: boolean }) {
   const [recent, setRecent] = useState(quiz);
   const active = recent.revision > quiz.revision ? recent : quiz;
   const [session, setSession] = useState<{ paper: EntryQuiz; view: View } | null>(null);
@@ -62,8 +60,9 @@ export function QuizLauncher({ quiz, term, repository, refresh, compact = false 
     </> : <section className="quiz-panel" aria-label="互动试卷">
       <div className="quiz-intro">
         <BookOpenCheck size={23} aria-hidden="true" />
-        <div><strong>互动试卷</strong>
+        <div><strong>{group ? `${group} · 共用试卷` : '互动试卷'}</strong>
           <p>{total} 道单选题 · 建议 {active.paper.minutes} 分钟</p>
+          {group && <p>同组词条共用答题进度和错题记录</p>}
         </div>
         <button className="btn primary" onClick={start}>
           {run ? '继续答题' : result ? '重做全卷' : '开始答题'} <ArrowRight size={15} />
@@ -72,7 +71,7 @@ export function QuizLauncher({ quiz, term, repository, refresh, compact = false 
       {records}
     </section>}
     {session && <PaperDialog initial={session.view} quiz={session.paper} repository={repository}
-      term={term} close={close} refresh={refresh} />}
+      term={group ?? term} close={close} refresh={refresh} />}
   </>;
 }
 

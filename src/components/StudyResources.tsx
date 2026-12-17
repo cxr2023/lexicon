@@ -1,20 +1,21 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NotebookText, X } from 'lucide-react';
 import type { Entry, WorkspaceProps } from '../types';
 import NoteContent from './NoteContent';
-import { QuizLauncher } from './QuizPanel';
+import QuizPanel from './QuizPanel';
+import { indexQuizzes } from '../lib/quiz';
 import StudyDialog from './StudyDialog';
 
 type Props = Pick<WorkspaceProps, 'snapshot' | 'repository' | 'refresh'> & { entry: Entry };
 
 export default function StudyResources({ entry, snapshot, repository, refresh }: Props) {
-  const quiz = snapshot.quizzes?.find(item => item.entry_id === entry.id);
+  const links = useMemo(() => indexQuizzes(snapshot.entries, snapshot.quizzes), [snapshot.entries, snapshot.quizzes]);
+  const link = links.get(entry.id);
   const hasNotes = Boolean(entry.notes.trim());
-  if (!hasNotes && !quiz) return null;
+  if (!hasNotes && !link) return null;
   return <div key={entry.id} className="study-resources" role="group" aria-label="词条资料">
     {hasNotes && <StudyNotes entry={entry} />}
-    {quiz && <QuizLauncher compact quiz={quiz} term={entry.term}
-      repository={repository} refresh={refresh} />}
+    <QuizPanel compact link={link} term={entry.term} repository={repository} refresh={refresh} />
   </div>;
 }
 

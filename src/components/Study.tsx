@@ -4,6 +4,7 @@ import { eligibleCards, isReady, nextReviewDue, previewIntervals, schedule } fro
 import type { RatingValue, ReviewInput, StudyCard, WorkspaceProps } from '../types';
 import WordForms from './WordForms';
 import StudyResources from './StudyResources';
+import { indexQuizzes, quizDeletionNotice } from '../lib/quiz';
 
 const ratingLabels: Record<RatingValue, [string, string]> = {
   1: ['忘了', '没有想起或含义不对'], 2: ['费力想起', '答对了，但很费力'],
@@ -174,7 +175,9 @@ export default function Study({ snapshot, repository, refresh, notify, mode, nav
     } finally { busyRef.current = false; setBusy(false); }
   };
   const remove = async () => {
-    if (!entry || busyRef.current || pending || !window.confirm(`永久删除「${entry.term}」？\n\n这将删除该词条、所有练习卡、复习记录以及关联的试卷和错题。删除后无法撤销，也不会再复习。`)) return;
+    if (!entry || busyRef.current || pending) return;
+    const notice = quizDeletionNotice(entry.id, indexQuizzes(snapshot.entries, snapshot.quizzes).get(entry.id));
+    if (!window.confirm(`永久删除「${entry.term}」？\n\n这将删除该词条、所有练习卡和复习记录。${notice}删除后无法撤销，也不会再复习。`)) return;
     await applyChange(() => repository.deleteEntry(entry.id, entry.revision), '词条及其学习记录已永久删除。');
   };
   const pause = async () => {

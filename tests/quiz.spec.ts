@@ -47,6 +47,36 @@ async function state(page: Page): Promise<Snapshot> {
   return page.evaluate(k => JSON.parse(localStorage.getItem(k)!), key);
 }
 
+test('one quiz resumes across entries and survives deleting a shortcut', async ({ page }) => {
+  const data = await openQuizDemo(page, 'library');
+  const [owner, shortcut] = data.entries;
+  shortcut.term = 'riverbank';
+  for (const entry of data.entries) entry.tags = ['共用试卷·river'];
+  await page.evaluate(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key, data });
+  await page.goto('/#/library?quiz=riverbank');
+  await page.reload();
+  await expect(page.locator('.quiz-intro')).toContainText('river · 共用试卷');
+  await page.getByRole('button', { name: '开始答题' }).click();
+  await page.keyboard.press('b');
+  await page.keyboard.press('ArrowRight');
+  await page.getByRole('button', { name: '返回词条' }).click();
+  await expect.poll(async () => (await state(page)).quizzes?.[0].progress.run?.at).toBe(2);
+  await page.getByRole('button', { name: '关闭弹窗' }).click();
+  await page.getByRole('button', { name: /有试卷/ }).click();
+  await expect(page.locator('.entry-main')).toHaveCount(2);
+  await page.getByRole('button', { name: '永久删除 riverbank', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('答题记录将保留');
+  await page.getByRole('dialog').getByRole('button', { name: '永久删除', exact: true }).click();
+  await expect(page.locator('.entry-main')).toHaveCount(1);
+  await page.locator('.entry-main').click();
+  await page.getByRole('button', { name: '继续答题' }).click();
+  await expect(page.locator('.quiz-stem')).toContainText(stems[1]);
+  const saved = await state(page);
+  expect(saved.quizzes).toHaveLength(1);
+  expect(saved.quizzes?.[0].entry_id).toBe(owner.id);
+  expect(saved.quizzes?.[0].progress.run?.answers).toEqual([1, null, null]);
+});
+
 test('quiz follows the entry ID, resumes after reload and keeps corrected mistakes for review', async ({ page }) => {
   const initial = await openQuizDemo(page, 'library');
   const detail = page.locator('.entry-detail');

@@ -4,7 +4,8 @@
 .quiz-intro svg { flex-shrink: 0; }
 .quiz-intro strong { font-size: 15px; font-weight: 600; }
 .quiz-panel .quiz-intro p { font-size: 12px; line-height: 1.6; color: #60745e; margin: 2px 0 0; }
-.quiz-intro .btn { margin-left: auto; padding: 10px 15px; }
+.quiz-intro > div { min-width: 0; overflow-wrap: anywhere; }
+.quiz-intro .btn { margin-left: auto; padding: 10px 15px; flex-shrink: 0; }
 .quiz-record { border-top: 1px solid #d7e1cf; gap: 6px 18px; flex-wrap: wrap; margin-top: 13px; padding-top: 9px; font-size: 12px; color: #52685b; }
 .quiz-record button { background: transparent; color: var(--green-dark); border: 0; font-weight: 600; padding: 6px 0; }
 .quiz-record button:hover { text-decoration: underline; text-underline-offset: 4px; }

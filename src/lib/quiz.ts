@@ -1,4 +1,43 @@
-import type { QuizPaper, QuizProgress, QuizRun } from '../types';
+import type { Entry, EntryQuiz, QuizPaper, QuizProgress, QuizRun, Snapshot } from '../types';
+
+export type QuizLink = { quiz: EntryQuiz; group?: string };
+
+// Only explicit opt-in tags can link entries. Keep a single writer ID and revision
+// for every shortcut, including after restoring a backup or renaming a word.
+export function indexQuizzes(entries: Entry[], quizzes: Snapshot['quizzes']) {
+  const links = new Map<string, QuizLink>();
+  if (!quizzes?.length) return links;
+  const direct = new Map(quizzes.map(q => [q.entry_id, q]));
+  const groups = new Map<string, string[]>();
+  const prefix = '共用试卷·';
+  for (const entry of entries) {
+    const quiz = direct.get(entry.id);
+    if (quiz) links.set(entry.id, { quiz });
+    const tags = entry.tags.filter(tag => tag.startsWith(prefix));
+    if (tags.length !== 1) continue;
+    const name = tags[0].slice(prefix.length).trim();
+    if (!name) continue;
+    const ids = groups.get(name) ?? [];
+    ids.push(entry.id);
+    groups.set(name, ids);
+  }
+  for (const [group, ids] of groups) {
+    if (ids.length < 2) continue;
+    const owners = ids.filter(id => direct.has(id));
+    if (owners.length !== 1) continue; // Never guess between independent papers.
+    const link = { quiz: direct.get(owners[0])!, group };
+    for (const id of ids) links.set(id, link);
+  }
+  return links;
+}
+
+export function quizDeletionNotice(entryId: string, link?: QuizLink) {
+  if (!link) return '';
+  if (!link.group) return '关联的试卷和错题也将删除。';
+  return link.quiz.entry_id === entryId
+    ? `「${link.group}」共用试卷保存在此词条下，删除后整组将失去这套试卷和所有答题记录。`
+    : `「${link.group}」共用试卷和答题记录将保留。`;
+}
 
 export function questionsIn(paper: QuizPaper) {
   let id = 0;
