@@ -8,6 +8,7 @@ import type { ReviewInput, Snapshot, StudyBatch, StudyCard, WordForms } from '..
 let db: PGlite;
 const uid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const otherUid = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const notesUid = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const sql = (statement: string, args?: unknown[]) => db.query(statement, args);
 async function rpc<T>(name: string, args: unknown[] = []): Promise<T> {
   const placeholders = args.map((_, i) => `$${i + 1}${typeof args[i] === 'object' ? '::jsonb' : ''}`);
@@ -33,7 +34,7 @@ beforeAll(async () => {
     create role authenticated;
     create schema auth;
     create table auth.users(id uuid primary key);
-    insert into auth.users values ('${uid}'), ('${otherUid}');
+    insert into auth.users values ('${uid}'), ('${otherUid}'), ('${notesUid}');
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     grant usage on schema auth to anon, authenticated;
     grant execute on function auth.uid() to anon, authenticated;
@@ -48,6 +49,18 @@ beforeAll(async () => {
 afterAll(async () => { await db?.close(); });
 
 describe('Supabase SQL RPC contracts on PostgreSQL', () => {
+  it('accepts long illustrated notes but keeps the ordinary field limit', async () => {
+    const entry = { ...makeEntry(100), notes: '图'.repeat(100000) };
+    await sql(`select set_config('request.jwt.claim.sub', $1, false)`, [notesUid]);
+    try {
+      await rpc('save_entries', [[entry]]);
+      expect((await load()).entries[0].notes).toBe(entry.notes);
+      await expect(rpc('save_entries', [[{ ...makeEntry(101), notes: entry.notes + 'x' }]])).rejects.toThrow('notes');
+      await expect(rpc('save_entries', [[{ ...makeEntry(102), usage: 'a'.repeat(20001) }]])).rejects.toThrow('usage');
+    } finally {
+      await sql(`select set_config('request.jwt.claim.sub', $1, false)`, [uid]);
+    }
+  });
   it('creates a valid private snapshot, blocks direct updates and hides other users', async () => {
     const snapshot = await rpc<Snapshot>('load_snapshot', ['America/New_York']);
     expect(snapshot.settings.timezone).toBe('America/New_York');

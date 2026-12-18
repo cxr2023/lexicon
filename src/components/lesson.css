@@ -1,0 +1,34 @@
+.lesson {
+  text-align: left; white-space: normal; overflow-wrap: anywhere;
+  background: white; padding: 0 clamp(8px, 2vw, 24px) 20px; color: #202124;
+  font: 400 16px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "PingFang SC", sans-serif;
+}
+.lesson nav { display: flex; align-items: center; position: sticky; top: 0; background: white; padding: 8px 0; z-index: 1; border-bottom: 1px solid #ddd; }
+.lesson nav::before { content: ''; position: absolute; bottom: 100%; left: 0; width: 100%; height: 30px; background: white; pointer-events: none; }
+.lesson nav select { flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 8px 6px; color: #252525; background: white; border: 0; }
+.lesson nav button { flex: none; margin-left: 12px; padding: 7px 4px; color: #235995; font-size: 13px; border: 0; background: white; }
+.lesson :is(h1, h2, h3, h4) { font-family: inherit; font-weight: 650; letter-spacing: 0; color: inherit; line-height: 1.42; margin: 1.6em 0 .7em; scroll-margin-top: 76px; }
+.lesson h1 { font-size: 1.45em; }
+.lesson h2 { font-size: 1.25em; }
+.lesson h3 { font-size: 1.1em; }
+.lesson p, .lesson ul, .lesson ol, .lesson blockquote { margin: .9em 0; color: inherit; font: inherit; }
+.lesson :is(ul, ol) { padding-left: 1.5em; }
+.lesson blockquote { padding-left: 14px; border-left: 3px solid #ccc; }
+.lesson a { color: #235995; text-decoration: underline; text-underline-offset: .14em; }
+.lesson hr { border: 0; border-top: 1px solid #ddd; margin: 1.65em 0; }
+.lesson pre { overflow-x: auto; }
+.lesson-table { max-width: 100%; overflow: auto; }
+.lesson table { width: 100%; border-collapse: collapse; font-size: .92em; }
+.lesson th, .lesson td { min-width: 6em; padding: .55em .65em; border-bottom: 1px solid #ddd; vertical-align: top; text-align: left; }
+.lesson th { border-bottom-color: #999; }
+.lesson tr > :first-child { padding-left: 0; }
+.lesson .note-image { width: min(100%, 480px); border-radius: 0; }
+.sentence-options { text-align: center; }
+.sentence-options button { padding: 6px 10px; font-size: 14px; color: inherit; background: white; border: none; border-bottom: 2px solid #ddd; }
+.sentence-options button[aria-pressed=true] { border-color: currentColor; font-weight: 700; }
+.sentence-options small, .sentence-options strong { display: block; }
+.sentence-options small { margin-top: 12px; }
+@media (max-width: 600px) {
+  .lesson { font-size: 15px; padding-inline: 0; }
+  .lesson th, .lesson td { min-width: 5em; padding: .45em; }
+}

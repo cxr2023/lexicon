@@ -1,5 +1,6 @@
 import type { Backup, Entry, FSRSState, Settings, Snapshot, StudyCard, WordForms } from '../types';
 import { UUID_PATTERN } from './markdown';
+import { maxNoteLength } from './noteImages';
 
 type ObjectValue = Record<string, unknown>;
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -100,7 +101,8 @@ function validateEntry(value: unknown, path: string): Entry {
   uuid(entry.id, `${path}.id`);
   text(entry.term, `${path}.term`, 2000);
   if (!entry.term.trim()) fail(`${path}.term`, '不能为空。');
-  for (const key of ['ipa_us', 'definition_en', 'meaning_zh', 'pos', 'example', 'example_translation', 'usage', 'source', 'notes']) text(entry[key], `${path}.${key}`);
+  for (const key of ['ipa_us', 'definition_en', 'meaning_zh', 'pos', 'example', 'example_translation', 'usage', 'source']) text(entry[key], `${path}.${key}`);
+  text(entry.notes, `${path}.notes`, maxNoteLength);
   choice(entry.type, `${path}.type`, ['word', 'phrase', 'idiom', 'sentence']);
   bool(entry.favorite, `${path}.favorite`); bool(entry.suspended, `${path}.suspended`);
   date(entry.created_at, `${path}.created_at`); date(entry.updated_at, `${path}.updated_at`);

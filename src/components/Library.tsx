@@ -10,7 +10,7 @@ import EntryEditor, { typeLabels } from './EntryEditor';
 import WordForms, { hasWordForms, pruneEmptyWordForms } from './WordForms';
 import NoteContent from './NoteContent';
 import QuizPanel from './QuizPanel';
-import { indexQuizzes, quizDeletionNotice } from '../lib/quiz';
+import { indexQuizzes, linkedLesson, quizDeletionNotice } from '../lib/quiz';
 import { errorMessage, Modal } from './Common';
 
 type LibraryFilter = 'all' | 'ready' | 'draft' | 'favorite' | 'suspended' | 'quiz';
@@ -31,6 +31,7 @@ export default function Library({ snapshot, repository, refresh, notify }: Works
   const lock = useRef(false);
   const detail = snapshot.entries.find(entry => entry.id === selectedId);
   const quizLinks = useMemo(() => indexQuizzes(snapshot.entries, snapshot.quizzes), [snapshot.entries, snapshot.quizzes]);
+  const lesson = detail && linkedLesson(detail, quizLinks.get(detail.id));
   useEffect(() => {
     const openLink = () => {
       const term = new URLSearchParams(location.hash.split('?')[1]).get('quiz')?.trim().toLowerCase();
@@ -125,6 +126,7 @@ export default function Library({ snapshot, repository, refresh, notify }: Works
       ['英文释义', detail.definition_en], ['中文释义', detail.meaning_zh], ['例句', detail.example], ['例句翻译', detail.example_translation], ['用法与搭配', detail.usage], ['标签', detail.tags.join(' · ')], ['来源', detail.source],
     ].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       {detail.notes && <div><dt>个人笔记</dt><dd><NoteContent notes={detail.notes} /></dd></div>}
+      {lesson && <div><dt>共用讲义</dt><dd><NoteContent notes={lesson} /></dd></div>}
     </dl><WordForms forms={detail.word_forms} />{!isReady(detail) && <p className="notice">这个词条还是草稿。补齐美式音标和英文释义后，就能开始学习。</p>}<div className="toolbar"><button className="btn secondary" disabled={busy} onClick={() => void toggle(detail, 'favorite')}><Bookmark size={16} />{detail.favorite ? '取消收藏' : '收藏'}</button><button className="btn secondary" disabled={busy} onClick={() => void toggle(detail, 'suspended')}>{detail.suspended ? <Play size={16} /> : <Pause size={16} />}{detail.suspended ? '恢复学习' : '暂停学习'}</button></div><div className="modal-actions"><button className="btn danger" disabled={busy} onClick={() => askDelete(detail)}>永久删除</button><button className="btn primary" disabled={busy} onClick={() => openEditor(detail)}>编辑词条</button></div></div></Modal>}
     {deleting && <Modal title="永久删除词条" onClose={() => { if (!busy) setDeleting(null); }}><form onSubmit={event => void confirmDelete(event)}><p>确定永久删除 <strong>{deleting.term}</strong>？对应的学习卡片和复习记录也会删除。{quizDeletionNotice(deleting.id, quizLinks.get(deleting.id))}此操作无法撤销。</p><div className="modal-actions"><button type="button" className="btn secondary" disabled={busy} onClick={() => setDeleting(null)}>取消</button><button className="btn danger" disabled={busy}>{busy ? '删除中…' : '永久删除'}</button></div></form></Modal>}
   </section>;

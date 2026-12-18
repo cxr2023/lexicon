@@ -1,3 +1,5 @@
+export const maxNoteLength = 100_000;
+
 // Keep the exported Markdown self-contained. Only embedded images are displayed,
 // so importing a note never contacts an external host.
 export const embeddedImage = /!\[([^\[\]\r\n]*)\]\((data:image\/(?:svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2})\)/g;

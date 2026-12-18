@@ -1,6 +1,8 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import { ImagePlus } from 'lucide-react';
-import { editableNote, embeddedImage, expandNote, nextImageId } from '../lib/noteImages';
+import { editableNote, embeddedImage, expandNote, nextImageId, maxNoteLength as maxLength } from '../lib/noteImages';
+
+const Lesson = lazy(() => import('./Lesson'));
 
 function NoteImage({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
@@ -9,6 +11,7 @@ function NoteImage({ src, alt }: { src: string; alt: string }) {
 }
 
 export default function NoteContent({ notes }: { notes: string }) {
+  if (notes.startsWith('# ')) return <Suspense fallback={<p>正在打开笔记…</p>}><Lesson notes={notes} /></Suspense>;
   const content: ReactNode[] = [];
   let start = 0;
   for (const match of notes.matchAll(embeddedImage)) {
@@ -19,8 +22,6 @@ export default function NoteContent({ notes }: { notes: string }) {
   }
   return <div className="note-content">{content}{notes.slice(start)}</div>;
 }
-
-const maxLength = 20_000;
 
 export function NoteEditor({ id, notes, onChange }: {
   id: string; notes: string; onChange: (notes: string) => void;
@@ -35,7 +36,7 @@ export function NoteEditor({ id, notes, onChange }: {
   function update(text: string, images = draft.images) {
     const expanded = expandNote(text, images);
     if (expanded.length > maxLength) {
-      setError('图文合计最多 20,000 个字符。请缩小图示或精简文字。');
+      setError(`图文合计最多 ${maxLength.toLocaleString('en-US')} 个字符。请缩小图示或精简文字。`);
       return;
     }
     setError('');

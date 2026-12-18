@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { grade, indexQuizzes, mistakesRun, newRun, questionsIn, quizDeletionNotice } from './quiz';
+import { grade, indexQuizzes, linkedLesson, mistakesRun, newRun, questionsIn, quizDeletionNotice } from './quiz';
 import { createEntry } from './domain';
 
 const item = { stem: 'Choose one.', opts: ['a', 'b', 'c', 'd'], why: '说明', correct: 1 };
@@ -34,6 +34,14 @@ describe('shared quizzes', () => {
     expect(links.has(alias.id)).toBe(false);
     const ambiguous = { ...alias, tags: [tag, '共用试卷·river'] };
     expect(indexQuizzes([owner, ambiguous], [quiz]).has(alias.id)).toBe(false);
+  });
+  it('shares only explicitly marked lessons and keeps the owners copy unique', () => {
+    const source = { ...owner, notes: '# Text' };
+    expect(linkedLesson(alias, indexQuizzes([source, alias], [quiz]).get(alias.id))).toBeUndefined();
+    const links = indexQuizzes([{ ...source, tags: [tag, '共用讲义'] }, alias], [quiz]);
+    expect(linkedLesson(alias, links.get(alias.id))).toBe(source.notes);
+    expect(linkedLesson(owner, links.get(owner.id))).toBeUndefined();
+    expect(quizDeletionNotice(owner.id, links.get(owner.id))).toContain('讲义');
   });
 });
 

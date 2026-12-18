@@ -1,6 +1,6 @@
 import type { Entry, EntryQuiz, QuizPaper, QuizProgress, QuizRun, Snapshot } from '../types';
 
-export type QuizLink = { quiz: EntryQuiz; group?: string };
+export type QuizLink = { quiz: EntryQuiz; group?: string; lesson?: string };
 
 // Only explicit opt-in tags can link entries. Keep a single writer ID and revision
 // for every shortcut, including after restoring a backup or renaming a word.
@@ -25,7 +25,9 @@ export function indexQuizzes(entries: Entry[], quizzes: Snapshot['quizzes']) {
     if (ids.length < 2) continue;
     const owners = ids.filter(id => direct.has(id));
     if (owners.length !== 1) continue; // Never guess between independent papers.
-    const link = { quiz: direct.get(owners[0])!, group };
+    const owner = entries.find(entry => entry.id === owners[0]);
+    const lesson = owner?.tags.includes('共用讲义') ? owner.notes.trim() : '';
+    const link = { quiz: direct.get(owners[0])!, group, ...(lesson && { lesson }) };
     for (const id of ids) links.set(id, link);
   }
   return links;
@@ -35,8 +37,12 @@ export function quizDeletionNotice(entryId: string, link?: QuizLink) {
   if (!link) return '';
   if (!link.group) return '关联的试卷和错题也将删除。';
   return link.quiz.entry_id === entryId
-    ? `「${link.group}」共用试卷保存在此词条下，删除后整组将失去这套试卷和所有答题记录。`
-    : `「${link.group}」共用试卷和答题记录将保留。`;
+    ? `「${link.group}」共用试卷保存在此词条下，删除后整组将失去${link.lesson ? '讲义、' : ''}这套试卷和所有答题记录。`
+    : `「${link.group}」共用${link.lesson ? '讲义、' : ''}试卷和答题记录将保留。`;
+}
+
+export function linkedLesson(entry: Entry, link?: QuizLink) {
+  return link?.quiz.entry_id === entry.id ? undefined : link?.lesson;
 }
 
 export function questionsIn(paper: QuizPaper) {

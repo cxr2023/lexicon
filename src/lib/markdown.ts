@@ -127,7 +127,8 @@ export function parseMarkdown(text: string): MarkdownResult {
     result.metadata[entry.id] = { line, ...(suppliedId ? { suppliedId } : {}), ...(normalizedIpa !== rawIpa ? { ipaNormalized: true } : {}), ...(term !== originalTerm ? { originalTerm } : {}) };
   };
   lines.forEach((line, index) => {
-    if (/^```/.test(line.trim())) return;
+    // Fences indented by the exporter are part of the note, not an outer wrapper.
+    if (/^```/.test(line.trim()) && !(current?.field === 'notes' && /^(?: {2}|\t)/.test(line))) return;
     const heading = /^##(?:\s+(.*))?$/.exec(line);
     if (heading) {
       flush();
