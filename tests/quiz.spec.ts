@@ -47,6 +47,28 @@ async function state(page: Page): Promise<Snapshot> {
   return page.evaluate(k => JSON.parse(localStorage.getItem(k)!), key);
 }
 
+test('a lesson without a quiz opens from a link and switches embedded examples', async ({ page }) => {
+  const data = await openQuizDemo(page, 'library');
+  const src = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>').toString('base64');
+  data.entries[1].term = 'riverside';
+  data.entries[1].notes = [
+    '# Riverside', '# River', '```sentence-options',
+    `河流 | river | Look at the river. | 看河流。 | ![河流](${src})`,
+    `河岸 | bank | Look at the bank. | 看河岸。 | ![河岸](${src})`,
+    '```', '# Notes', '![远程图片](https://example.org/image.jpg)',
+  ].join('\n');
+  await page.evaluate(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key, data });
+  await page.goto('/#/library?entry=riverside');
+  await page.reload();
+  await expect(page.locator('.lesson img')).toHaveAttribute('alt', '河流');
+  await page.getByRole('button', { name: '河岸', exact: true }).click();
+  await expect(page.locator('.lesson img')).toHaveAttribute('alt', '河岸');
+  await expect(page.locator('.sentence-options')).toContainText('Look at the bank.');
+  await expect(page.locator('.quiz-intro')).toHaveCount(0);
+  await page.getByRole('button', { name: '关闭弹窗' }).click();
+  await expect(page).toHaveURL(/#\/library$/);
+});
+
 test('one quiz resumes across entries and survives deleting a shortcut', async ({ page }) => {
   const data = await openQuizDemo(page, 'library');
   const [owner, shortcut] = data.entries;

@@ -34,9 +34,11 @@ export default function Library({ snapshot, repository, refresh, notify }: Works
   const lesson = detail && linkedLesson(detail, quizLinks.get(detail.id));
   useEffect(() => {
     const openLink = () => {
-      const term = new URLSearchParams(location.hash.split('?')[1]).get('quiz')?.trim().toLowerCase();
+      const params = new URLSearchParams(location.hash.split('?')[1]);
+      const term = (params.get('entry') ?? params.get('quiz'))?.trim().toLowerCase();
       if (!term) return;
-      const matches = snapshot.entries.filter(e => quizLinks.has(e.id) && e.term.trim().toLowerCase() === term);
+      const matches = snapshot.entries.filter(e =>
+        (params.has('entry') || quizLinks.has(e.id)) && e.term.trim().toLowerCase() === term);
       if (matches.length === 1) {
         setSelectedId(matches[0].id);
       }
@@ -48,11 +50,13 @@ export default function Library({ snapshot, repository, refresh, notify }: Works
   function viewEntry(entry: Entry) {
     if (quizLinks.has(entry.id)) {
       window.history.replaceState(null, '', '#/library?quiz=' + encodeURIComponent(entry.term));
+    } else if (entry.notes.startsWith('# ')) {
+      window.history.replaceState(null, '', '#/library?entry=' + encodeURIComponent(entry.term));
     }
     setSelectedId(entry.id);
   }
   function closeDetail() {
-    if (location.hash.startsWith('#/library?quiz=')) window.history.replaceState(null, '', '#/library');
+    if (/^#\/library\?(quiz|entry)=/.test(location.hash)) window.history.replaceState(null, '', '#/library');
     setSelectedId(null);
   }
   const counts = useMemo(() => ({

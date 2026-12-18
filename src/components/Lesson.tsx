@@ -7,8 +7,10 @@ import './lesson.css';
 // These fences store plain text, so a backup is also readable outside the app.
 function SentenceOptions({ rows }: { rows: string[][] }) {
   const [active, setActive] = useState(0);
-  const [, form, sentence, translation] = rows[active] ?? rows[0];
+  const [, form, sentence, translation, illustration] = rows[active] ?? rows[0];
+  const image = illustration && inlineImage.exec(illustration);
   return <div className="sentence-options">
+    {image && <img className="note-image" src={image[2]} alt={image[1]} />}
     <div role="group" aria-label="切换例句">
       {rows.map(([title], i) => <button type="button" key={i} aria-pressed={active === i}
         onClick={() => setActive(i)}>{title}</button>)}
@@ -29,7 +31,10 @@ const components: Components = {
       const body = code.children[0];
       if (body?.type === 'text') {
         const rows = body.value.trim().split('\n').map(line => line.split('|').map(s => s.trim()));
-        if (rows.every(row => row.length === 4 && row.every(Boolean))) return <SentenceOptions rows={rows} />;
+        if (rows.every(row => row.every(Boolean) &&
+          (row.length === 4 || (row.length === 5 && inlineImage.test(row[4]))))) {
+          return <SentenceOptions rows={rows} />;
+        }
       }
     }
     return <pre>{children}</pre>;

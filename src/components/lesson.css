@@ -24,6 +24,7 @@
 .lesson tr > :first-child { padding-left: 0; }
 .lesson .note-image { width: min(100%, 480px); border-radius: 0; }
 .sentence-options { text-align: center; }
+.sentence-options [role="group"] { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
 .sentence-options button { padding: 6px 10px; font-size: 14px; color: inherit; background: white; border: none; border-bottom: 2px solid #ddd; }
 .sentence-options button[aria-pressed=true] { border-color: currentColor; font-weight: 700; }
 .sentence-options small, .sentence-options strong { display: block; }
